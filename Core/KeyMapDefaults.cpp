@@ -289,6 +289,11 @@ static const DefMappingStruct defaultPadMap[] = {
 	{CTRL_SELECT         , NKCODE_BUTTON_9},
 	{CTRL_LTRIGGER       , NKCODE_BUTTON_7},
 	{CTRL_RTRIGGER       , NKCODE_BUTTON_8},
+#if PPSSPP_PLATFORM(LINUX) && !PPSSPP_PLATFORM(ANDROID)
+	// What SDLJoystick sends for the shoulder buttons.
+	{CTRL_LTRIGGER       , NKCODE_BUTTON_6},
+	{CTRL_RTRIGGER       , NKCODE_BUTTON_5},
+#endif
 	{VIRTKEY_AXIS_X_MIN, JOYSTICK_AXIS_X, -1},
 	{VIRTKEY_AXIS_X_MAX, JOYSTICK_AXIS_X, +1},
 	{VIRTKEY_AXIS_Y_MIN, JOYSTICK_AXIS_Y, +1},
