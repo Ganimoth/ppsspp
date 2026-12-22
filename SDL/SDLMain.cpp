@@ -2059,7 +2059,9 @@ void UpdateSDLCursor() {
 	// While a button is held the user is interacting, so keep it visible.
 	const bool buttonDown = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
 	const bool autoHide = g_Config.bFullScreen && lastUIState == UISTATE_INGAME && !buttonDown;
-	const bool visible = !autoHide || time_now_d() - g_lastCursorMoveTime < CURSOR_HIDE_DELAY;
+	// For devices without a mouse, where the compositor would show the cursor in the menus.
+	static const bool neverShow = getenv("PPSSPP_HIDE_CURSOR") != nullptr;
+	const bool visible = !neverShow && (!autoHide || time_now_d() - g_lastCursorMoveTime < CURSOR_HIDE_DELAY);
 
 	static bool cursorVisible = true;
 	if (visible != cursorVisible) {
