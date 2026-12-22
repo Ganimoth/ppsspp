@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<gameList>
+  <game>
+    <path>./PPSSPP.sh</path>
+    <name>PPSSPP</name>
+    <desc>PSP emulator, version 2.0.2. Vulkan with the malisx2 fallback, else GLES.</desc>
+    <developer>PPSSPP Project</developer>
+    <publisher>PortMaster test build</publisher>
+    <genre>Emulator</genre>
+  </game>
+</gameList>

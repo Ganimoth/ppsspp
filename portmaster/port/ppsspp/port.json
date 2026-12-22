@@ -1,0 +1,30 @@
+{
+   "version": 4,
+   "name": "ppsspp.zip",
+   "items": [
+        "PPSSPP.sh",
+        "ppsspp"
+    ],
+    "items_opt": [],
+    "attr": {
+        "title": "PPSSPP",
+        "porter": [
+            "Ganimoth"
+        ],
+        "desc": "PPSSPP 2.0.2, a PSP emulator. Uses the firmware's Vulkan driver, or the bundled malisx2 open Vulkan driver on firmwares without a working one; falls back to GLES.",
+        "inst": "Copy your PSP games (ISO, CSO, CHD, PBP) into ports/ppsspp/roms. Settings, saves and states are in ports/ppsspp/conf/ppsspp/PSP.",
+        "genres": [
+            "other"
+        ],
+        "image": null,
+        "rtr": true,
+        "exp": true,
+        "runtime": [],
+        "reqs": [],
+        "arch": [
+            "aarch64"
+        ],
+        "store": [],
+        "availability": "full"
+    }
+}

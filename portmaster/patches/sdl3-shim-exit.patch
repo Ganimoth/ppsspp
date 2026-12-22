@@ -1,0 +1,43 @@
+--- a/src/audio/sdl2/SDL_sdl2audio.c
++++ b/src/audio/sdl2/SDL_sdl2audio.c
+@@ -171,7 +171,11 @@
+ 
+ static void SDL2AUDIO_Deinitialize(void)
+ {
+-    /* Don't quit SDL2 audio here -- the video driver manages SDL2 lifecycle */
++    /* SDL2's PulseAudio driver has a thread that waits for device changes. It has to end before the
++     * video driver unloads SDL2, or it calls into the unloaded library. */
++    if (SDL2_QuitSubSystem) {
++        SDL2_QuitSubSystem(SDL2_INIT_AUDIO);
++    }
+ }
+ 
+ static bool SDL2AUDIO_Init(SDL_AudioDriverImpl *impl)
+--- a/src/video/sdl2/SDL_sdl2opengles.c
++++ b/src/video/sdl2/SDL_sdl2opengles.c
+@@ -173,6 +173,15 @@
+ 
+ bool SDL2_GLES_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
+ {
++    /* The window deletes the context it remembers when it is destroyed: forget this one,
++     * or it is deleted twice. */
++    for (SDL_Window *window = _this->windows; window; window = window->next) {
++        SDL_WindowData *data = window->internal;
++        if (data && data->sdl2_gl_context == (void *)context) {
++            data->sdl2_gl_context = NULL;
++        }
++    }
++
+     if (SDL2_GL_DeleteContext) {
+         SDL2_GL_DeleteContext((void *)context);
+     }
+--- a/src/video/sdl2/SDL_sdl2video.c
++++ b/src/video/sdl2/SDL_sdl2video.c
+@@ -199,6 +199,7 @@
+     if (sdl2_handle) {
+         dlclose(sdl2_handle);
+         sdl2_handle = NULL;
++        SDL2_QuitSubSystem = NULL;
+     }
+ }
+ 
