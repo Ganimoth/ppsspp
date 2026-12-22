@@ -336,6 +336,10 @@ VkResult VulkanContext::FinishInstanceInit() {
 	gpu_count = 0;
 #else
 	VkResult res = vkEnumeratePhysicalDevices(instance_, &gpu_count, nullptr);
+	if (res != VK_SUCCESS) {
+		ERROR_LOG(Log::G3D, "Failed to count physical devices: %s", VulkanResultToString(res));
+		gpu_count = 0;
+	}
 #endif
 	if (gpu_count <= 0) {
 		ERROR_LOG(Log::G3D, "Vulkan driver found but no supported GPU is available");
@@ -1189,7 +1193,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		   !vkGetDisplayModePropertiesKHR || 
 		   !vkGetDisplayPlaneSupportedDisplaysKHR || 
 		   !vkGetDisplayPlaneCapabilitiesKHR ) {
-			_assert_msg_(false, "DISPLAY Vulkan cannot find any vulkan function symbols.");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan cannot find any vulkan function symbols.");
 			return VK_ERROR_INITIALIZATION_FAILED;
 		}
 
@@ -1228,7 +1232,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		display_count = 0;
 		vkGetPhysicalDeviceDisplayPropertiesKHR(phys_device, &display_count, NULL);
 		if (display_count == 0) {
-			_assert_msg_(false, "DISPLAY Vulkan couldn't find any displays.");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan couldn't find any displays.");
 			return VK_ERROR_INITIALIZATION_FAILED;
 		}
 		display_props = new VkDisplayPropertiesKHR[display_count];
@@ -1238,7 +1242,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		plane_count = 0;
 		vkGetPhysicalDeviceDisplayPlanePropertiesKHR(phys_device, &plane_count, NULL);
 		if (plane_count == 0) {
-			_assert_msg_(false, "DISPLAY Vulkan couldn't find any planes on the physical device");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan couldn't find any planes on the physical device");
 			return VK_ERROR_INITIALIZATION_FAILED;
 
 		}
@@ -1252,7 +1256,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		uint32_t mode_count = 0;
 		vkGetDisplayModePropertiesKHR(phys_device, myDisplay, &mode_count, NULL);
 		if (mode_count == 0) {
-			_assert_msg_(false, "DISPLAY Vulkan couldn't find any video modes on the display");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan couldn't find any video modes on the display");
 			return VK_ERROR_INITIALIZATION_FAILED;
 		}
 		mode_props = new VkDisplayModePropertiesKHR[mode_count];
@@ -1260,6 +1264,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 
 		// See if there's an appropiate mode available on the display 
 		display_mode = VK_NULL_HANDLE;
+		displayRotated_ = false;
 		for (i = 0; i < mode_count; ++i)
 		{
 			const VkDisplayModePropertiesKHR* mode = &mode_props[i];
@@ -1268,10 +1273,33 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 			    mode->parameters.visibleRegion.height == g_display.pixel_yres)
 			{
 				display_mode = mode->displayMode;
+				image_size = mode->parameters.visibleRegion;
 				mode_found = true;
 				break;
 			}
 		}
+
+		// Handhelds can have a portrait panel mounted sideways. Their SDL2 reports it rotated (480x320), but
+		// the driver only has the panel's own mode (320x480). InitSwapchain then rotates what we draw.
+		for (i = 0; i < mode_count && !mode_found; ++i) {
+			const VkExtent2D &region = mode_props[i].parameters.visibleRegion;
+			if (region.width == g_display.pixel_yres && region.height == g_display.pixel_xres) {
+				display_mode = mode_props[i].displayMode;
+				image_size = region;
+				displayRotated_ = true;
+				mode_found = true;
+			}
+		}
+
+		// No match at all: use the display's first (native) mode.
+		if (!mode_found) {
+			display_mode = mode_props[0].displayMode;
+			image_size = mode_props[0].parameters.visibleRegion;
+			displayRotated_ = image_size.height > image_size.width && g_display.pixel_xres > g_display.pixel_yres;
+			mode_found = true;
+		}
+		INFO_LOG(Log::G3D, "DISPLAY Vulkan mode %dx%d (window %dx%d), rotated: %d", image_size.width, image_size.height,
+			g_display.pixel_xres, g_display.pixel_yres, (int)displayRotated_);
 
 		// Free the mode list now.
 		delete [] mode_props;
@@ -1279,7 +1307,7 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		// If there are no useable modes found on the display, error out
 		if (display_mode == VK_NULL_HANDLE)
 		{
-			_assert_msg_(false, "DISPLAY Vulkan couldn't find any video modes on the display");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan couldn't find any video modes on the display");
 			return VK_ERROR_INITIALIZATION_FAILED;
 		}
 
@@ -1339,13 +1367,12 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 
 		/* If we couldn't find an appropiate plane, error out. */
 		if (plane == UINT32_MAX) {
-			_assert_msg_(false, "DISPLAY Vulkan couldn't find an appropiate plane");
+			ERROR_LOG(Log::G3D, "DISPLAY Vulkan couldn't find an appropiate plane");
 			return VK_ERROR_INITIALIZATION_FAILED;
 		}
 	
 		// Finally, create the vulkan surface.
-		image_size.width = g_display.pixel_xres;
-		image_size.height = g_display.pixel_yres;
+		displayExtent_ = image_size;
 
 		display.displayMode = display_mode;
 		display.imageExtent = image_size;
@@ -1363,6 +1390,14 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		break;
 	}
 #endif
+
+	case WINDOWSYSTEM_SDL:
+		// SDL knows the window system, and makes the surface itself.
+		if (!cbCreateSurface_) {
+			return VK_ERROR_INITIALIZATION_FAILED;
+		}
+		retval = cbCreateSurface_(instance_, surface);
+		break;
 
 	default:
 		_assert_msg_(false, "Vulkan support for chosen window system (%s) not implemented", WindowSystemToString(winsys));
@@ -1678,6 +1713,17 @@ bool VulkanContext::InitSwapchain(VkPresentModeKHR desiredPresentMode) {
 		// Let the OS rotate the image (potentially slower on many Android devices)
 		preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 	}
+
+#if defined(VK_USE_PLATFORM_DISPLAY_KHR) && !defined(__LIBRETRO__)
+	// See CreateSurface. The plane can't rotate, so the swapchain keeps the panel's size and we rotate
+	// everything we draw, like for a pretransform. The direction is that of the firmwares' SDL2 (dArkOS).
+	if (winsys_ == WINDOWSYSTEM_DISPLAY && displayRotated_) {
+		preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+		g_display.rotation = DisplayRotation::ROTATE_270;
+		g_display.rot_matrix.setRotationZ270();
+		swapChainExtent_ = displayExtent_;
+	}
+#endif
 
 	swapchainTransformMismatch_ = preTransform != surfCapabilities_.currentTransform;
 

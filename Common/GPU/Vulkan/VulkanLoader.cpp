@@ -329,6 +329,16 @@ static PFN_vkVoidFunction LoadDeviceFuncCore(VkDevice device, const char *name, 
 #define LOAD_GLOBAL_FUNC_LOCAL(lib, x)  (PFN_ ## x)NULL;
 #endif // PPSSPP_PLATFORM(SWITCH)
 
+// The Vulkan loader hands out the addresses of its own exported vk* functions, which the dynamic linker
+// looks up in the global scope first. On Rockchip handheld firmwares libEGL/libGLESv2 are the Mali blob
+// (libmali), which exports vk* functions too, so with any other Vulkan driver (malisx2) the loader mixed in
+// some of libmali's functions and aborted with "Invalid physicalDevice". This makes it bind to itself.
+#if PPSSPP_PLATFORM(LINUX) && !PPSSPP_PLATFORM(ANDROID) && defined(RTLD_DEEPBIND)
+#define VULKAN_DLOPEN_FLAGS (RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND)
+#elif !defined(_WIN32)
+#define VULKAN_DLOPEN_FLAGS (RTLD_NOW | RTLD_LOCAL)
+#endif
+
 static const char * const g_deviceNameBlacklist[] = {
 	"NVIDIA:SHIELD Tablet K1",
 	"SDL:Horizon",
@@ -363,11 +373,13 @@ static const char * const so_names[] = {
 	"@executable_path/PPSSPPSDL.app/Contents/Frameworks/libMoltenVK.dylib",
 	"libMoltenVK.dylib",
 	"/opt/homebrew/lib/libMoltenVK.dylib",
-#else
+#elif defined(__ANDROID__)
 	"libvulkan.so",
-#if !defined(__ANDROID__)
+#else
+	// The runtime name first. "libvulkan.so" is a development symlink, which can lead to another loader
+	// than the one on LD_LIBRARY_PATH.
 	"libvulkan.so.1",
-#endif
+	"libvulkan.so",
 #endif
 };
 #endif
@@ -438,9 +450,22 @@ static VulkanLibraryHandle VulkanLoadLibrary(std::string *errorString) {
 	}
 #endif
 
+#if PPSSPP_PLATFORM(LINUX) && !PPSSPP_PLATFORM(ANDROID)
+	// Lets a launch script name the exact loader to use.
+	const char *loaderPath = getenv("PPSSPP_VULKAN_LIBRARY");
+	if (loaderPath && loaderPath[0]) {
+		lib = dlopen(loaderPath, VULKAN_DLOPEN_FLAGS);
+		if (lib) {
+			INFO_LOG(Log::G3D, "Vulkan library loaded ('%s', from PPSSPP_VULKAN_LIBRARY)", loaderPath);
+		} else {
+			ERROR_LOG(Log::G3D, "PPSSPP_VULKAN_LIBRARY '%s' failed to load: %s", loaderPath, dlerror());
+		}
+	}
+#endif
+
 	if (!lib) {
 		for (int i = 0; i < ARRAY_SIZE(so_names); i++) {
-			lib = dlopen(so_names[i], RTLD_NOW | RTLD_LOCAL);
+			lib = dlopen(so_names[i], VULKAN_DLOPEN_FLAGS);
 			if (lib) {
 				INFO_LOG(Log::G3D, "Vulkan library loaded ('%s')", so_names[i]);
 				break;
@@ -512,6 +537,17 @@ bool VulkanMayBeAvailable() {
 	if (g_vulkanAvailabilityChecked) {
 		return g_vulkanMayBeAvailable;
 	}
+
+#if PPSSPP_PLATFORM(LINUX) && !PPSSPP_PLATFORM(ANDROID)
+	// The launch script has already checked the driver in this environment, so skip the test instance.
+	const char *checked = getenv("PPSSPP_VULKAN_CHECKED");
+	if (checked && !strcmp(checked, "1")) {
+		INFO_LOG(Log::G3D, "VulkanMayBeAvailable: Already checked (PPSSPP_VULKAN_CHECKED=1)");
+		g_vulkanAvailabilityChecked = true;
+		g_vulkanMayBeAvailable = true;
+		return true;
+	}
+#endif
 
 	// Note: Here it's device name as in the entire physical device, not GPU device.
 	const std::string hwDeviceName = System_GetProperty(SYSPROP_NAME);

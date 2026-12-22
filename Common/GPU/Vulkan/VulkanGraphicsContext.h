@@ -17,6 +17,9 @@
 
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include "Common/GPU/GraphicsContext.h"
 #include "Common/GPU/thin3d.h"
 
@@ -32,6 +35,11 @@ public:
 	void SetOffscreen(int width, int height) {
 		offscreenWidth_ = width;
 		offscreenHeight_ = height;
+	}
+
+	// Instance extensions the window system needs, on top of the ones we ask for. Call before InitAPI.
+	void SetExtraInstanceExtensions(std::vector<std::string> extensions) {
+		extraInstanceExtensions_ = std::move(extensions);
 	}
 
 	bool InitAPI(void *wnd, std::string *deviceName, std::string *errorMessage) override;
@@ -52,6 +60,7 @@ private:
 	Draw::DrawContext *draw_;
 	VulkanContext *vulkan_ = nullptr;
 	VulkanRenderManager *renderManager_ = nullptr;
+	std::vector<std::string> extraInstanceExtensions_;
 	bool windowRestored_ = false;
 	// Set when recreating the swapchain failed, to when to try again.
 	double swapchainRetryTime_ = 0.0;

@@ -244,6 +244,8 @@ public:
 	// If the present mode is not available, will fall back to the first available (which is almost always FIFO).
 	bool InitSwapchain(VkPresentModeKHR desiredPresentMode);
 	void SetCbGetDrawSize(std::function<VkExtent2D()>);
+	// Creates the surface for WINDOWSYSTEM_SDL.
+	void SetCbCreateSurface(std::function<VkResult(VkInstance, VkSurfaceKHR *)> cb) { cbCreateSurface_ = std::move(cb); }
 
 	void DestroySwapchain();
 	void DestroySurface();
@@ -542,6 +544,11 @@ private:
 	void *winsysData2_ = nullptr;
 	// The window's current size in pixels, from the platform. Optional.
 	std::function<VkExtent2D()> cbGetDrawSize_;
+	std::function<VkResult(VkInstance, VkSurfaceKHR *)> cbCreateSurface_;
+
+	// WINDOWSYSTEM_DISPLAY: the size of the chosen display mode, and whether it's the window's turned by 90 degrees.
+	VkExtent2D displayExtent_{};
+	bool displayRotated_ = false;
 
 	VkInstance instance_ = VK_NULL_HANDLE;
 	VkDevice device_ = VK_NULL_HANDLE;

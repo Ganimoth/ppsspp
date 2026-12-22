@@ -2103,6 +2103,9 @@ int main(int argc, char *argv[]) {
 		setvbuf(stdout, nullptr, _IOLBF, 0);
 	}
 #else // HAVE_LIBNX
+	// Line by line, so a log written to a file is in order with stderr, and complete after a crash.
+	setvbuf(stdout, nullptr, _IOLBF, 0);
+
 	// Ignore sigpipe.
 	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
 		perror("Unable to ignore SIGPIPE");
@@ -2382,6 +2385,7 @@ int main(int argc, char *argv[]) {
 			// Use a local copy of mode: this flag combination is Vulkan-specific, and if we fall back to
 			// OpenGL below, we don't want SDL_WINDOW_VULKAN to stick around and get OR'd in there too.
 			Uint32 vulkanMode = mode | SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
+			PrepareSDLVulkanLoader();
 			window = SDL_CreateWindow("Initializing graphics...", w, h, (SDL_WindowFlags)vulkanMode);
 			if (!window) {
 				if (errorMessage) {
@@ -2397,12 +2401,22 @@ int main(int argc, char *argv[]) {
 			if (!DetermineVulkanWindowSystem(window, &windowDesc, errorMessage)) {
 				return false;
 			}
+			if (windowDesc.winsys == WINDOWSYSTEM_DISPLAY) {
+				ReleaseDisplayToVulkan();
+			}
 			// NOTE : This should match the lines below in the Vulkan case.
-			ctx = new VulkanGraphicsContext();
+			VulkanGraphicsContext *vulkanContext = new VulkanGraphicsContext();
+			if (windowDesc.winsys == WINDOWSYSTEM_SDL) {
+				Uint32 count = 0;
+				const char * const *extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+				vulkanContext->SetExtraInstanceExtensions(std::vector<std::string>(extensions, extensions + count));
+			}
+			ctx = vulkanContext;
 		}
 
 		if (!ctx->InitAPI(nullptr, &g_Config.sVulkanDevice, errorMessage)) {
 			fprintf(stderr, "Graphics initialization failed: %s\n", errorMessage->c_str());
+			delete ctx;
 			return false;
 		}
 
@@ -2415,10 +2429,23 @@ int main(int argc, char *argv[]) {
 				SDL_GetWindowSizeInPixels(window, &w, &h);
 				return VkExtent2D {(uint32_t)w, (uint32_t)h};
 			});
+			vkctx->SetCbCreateSurface([window](VkInstance instance, VkSurfaceKHR *surface) {
+				if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, surface)) {
+					ERROR_LOG(Log::G3D, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
+					return VK_ERROR_INITIALIZATION_FAILED;
+				}
+				return VK_SUCCESS;
+			});
 		}
 
 		if (!ctx->InitSurface(windowDesc.winsys, windowDesc.data1, windowDesc.data2, errorMessage)) {
 			fprintf(stderr, "Surface creation failed: %s\n", errorMessage->c_str());
+			if (backend == GPUBackend::VULKAN) {
+				// The driver has to let go of the display before OpenGL can use it.
+				((VulkanContext *)((VulkanGraphicsContext *)ctx)->GetAPIContext())->DestroySurface();
+				ctx->ShutdownAPI();
+				delete ctx;
+			}
 			return false;
 		}
 
@@ -2432,6 +2459,11 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "Failed to initialize graphics backend: %s\n", error_message.c_str());
 		if (fallbackGPUBackend != -1) {
 			fprintf(stderr, "Attempting to fall back to %s...\n", GPUBackendToString((GPUBackend)fallbackGPUBackend).c_str());
+			if (window) {
+				SDL_DestroyWindow(window);
+				window = nullptr;
+			}
+			RestoreDisplayFromVulkan();
 			g_Config.iGPUBackend = fallbackGPUBackend;
 			error_message.clear();
 			if (!initializeBackend((GPUBackend)g_Config.iGPUBackend, &graphicsContext, &error_message)) {

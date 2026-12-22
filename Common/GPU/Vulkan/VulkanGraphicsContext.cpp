@@ -190,6 +190,7 @@ bool VulkanGraphicsContext::InitAPI(void *wnd, std::string *deviceName, std::str
 
 	VulkanContext::CreateInfo info{};
 	InitVulkanCreateInfoFromConfig(&info);
+	info.extraInstanceExtensions = extraInstanceExtensions_;
 	if (vr_) {
 		info.extraInstanceExtensions = VR_GetVulkanInstanceExtensions();
 	}
