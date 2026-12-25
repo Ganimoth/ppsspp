@@ -8,9 +8,9 @@ STRIP=aarch64-linux-gnu-strip
 TTF=build-handheld/deps/SDL_ttf
 
 rm -rf $B/port
-mkdir -p $P/libs $P/licenses $P/patches
+mkdir -p $P/libs/fallback $P/licenses $P/patches
 $STRIP -o $P/ppsspp-rocknix $B/emu/PPSSPPSDL
-$STRIP -o $P/libs/libSDL3.so.0 $B/deps/prefix/lib/libSDL3.so.0
+$STRIP -o $P/libs/fallback/libSDL3.so.0 $B/deps/prefix/lib/libSDL3.so.0
 $STRIP -o $P/libs/libSDL3_ttf.so.0 $B/deps/prefix/lib/libSDL3_ttf.so.0
 cp -r $B/emu/assets $P/
 mkdir $P/assets/fonts

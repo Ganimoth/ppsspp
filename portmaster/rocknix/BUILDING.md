@@ -22,7 +22,7 @@ The build machine also needs `wayland-scanner` (`sudo apt install libwayland-bin
 
 ## 2. SDL3 and SDL3_ttf
 
-SDL 3.4.10 is the version ROCKNIX packages, and the options follow its `SDL3/package.mk`. Its two SDL3 patches only concern KMSDRM and libmali headers, and aren't needed on Wayland.
+SDL 3.4.10 is the version ROCKNIX packages, and the options follow its `SDL3/package.mk`. Its two SDL3 patches only concern KMSDRM and libmali headers, and aren't needed on Wayland. The launcher uses the system's SDL3, and this one only if there is none. SDL3_ttf is always bundled, as ROCKNIX only has it on a few devices.
 
 ```bash
 curl -L https://www.libsdl.org/release/SDL3-3.4.10.tar.gz -o build-rocknix/deps/SDL3-3.4.10.tar.gz && echo "12b34280415ec8418c864408b93d008a20a6530687ee613d60bfbd20411f2785  build-rocknix/deps/SDL3-3.4.10.tar.gz" | sha256sum -c && tar xzf build-rocknix/deps/SDL3-3.4.10.tar.gz -C build-rocknix/deps
@@ -52,7 +52,7 @@ cmake -S . -B build-rocknix/emu -DCMAKE_TOOLCHAIN_FILE=$PWD/portmaster/cmake/too
   -DPPSSPP_PROFILE=$PWD/build-llvm/ppsspp.profdata -DCMAKE_C_FLAGS=-mcpu=cortex-a35 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a35 -DCMAKE_ASM_FLAGS=-mcpu=cortex-a35 \
   -DSDL3_DIR=$PWD/build-rocknix/deps/prefix/lib/cmake/SDL3 -DSDL3_ttf_DIR=$PWD/build-rocknix/deps/prefix/lib/cmake/SDL3_ttf \
   -DUSING_GLES2=ON -DUSING_EGL=OFF -DUSING_FBDEV=ON -DUSING_X11_VULKAN=OFF -DUSE_WAYLAND_WSI=ON -DUSE_VULKAN_DISPLAY_KHR=ON \
-  -DUSE_DISCORD=OFF -DHEADLESS=OFF -DUNITTEST=OFF -DUSE_SYSTEM_LIBPNG=OFF -DUSE_CCACHE=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON \
+  -DUSE_DISCORD=OFF -DHEADLESS=OFF -DUNITTEST=OFF -DUSE_SYSTEM_LIBPNG=OFF -DUSE_CCACHE=OFF -DCMAKE_SKIP_RPATH=ON -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON \
   -DCMAKE_EXE_LINKER_FLAGS="--ld-path=$HANDHELD_LLVM/bin/ld.lld -L$HANDHELD_SYSROOT/usr/lib/aarch64-linux-gnu -Wl,--as-needed -Wl,--unresolved-symbols=ignore-in-shared-libs" && make -C build-rocknix/emu -j$(nproc) PPSSPPSDL
 ```
 

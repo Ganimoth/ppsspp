@@ -54,7 +54,7 @@ Left out: that patch's display, rotation and mouse cursor code (this build has i
 
 ## Contents
 
-`ppsspp-rocknix` is the emulator, `libs/` has SDL 3.4.10 and SDL3_ttf 3.2.2, and the rest comes from the system: Wayland, GLES, the Vulkan loader, PulseAudio or PipeWire, and fontconfig. The binaries need glibc 2.35 or newer.
+`ppsspp-rocknix` is the emulator, `libs/` has SDL3_ttf 3.2.2, and the rest comes from the system: SDL3, Wayland, GLES, the Vulkan loader, PulseAudio or PipeWire, and fontconfig. The binaries need glibc 2.35 or newer. `libs/fallback/` has SDL 3.4.10, only used if the system has no SDL3; `log.txt` says which one it was.
 
 Choose the language under Settings, General, Language. `assets/fonts/` has fonts for the ones PPSSPP's own fonts don't cover: Korean, Chinese, Japanese, Thai, Lao, Khmer, Arabic script and Hebrew. In Arabic, Persian and Hebrew, Latin words within a line come out reversed, as the build has no FriBidi. System fonts are used first.
 
