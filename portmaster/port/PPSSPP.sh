@@ -37,10 +37,11 @@ mkdir -p "$GAMEDIR/conf/ppsspp/PSP/SYSTEM" "$GAMEDIR/roms"
 
 chmod +x "$GAMEDIR/ppsspp.aarch64" "$GAMEDIR/vkprobe.aarch64" 2>/dev/null
 
-# First run: open the game browser on the port's roms folder, and set up the handheld controls
+# First run: open the game browser on the port's roms folder, and set up the handheld controls.
+# The larger sound buffers stop crackling on the RK3326
 INI="$GAMEDIR/conf/ppsspp/PSP/SYSTEM/ppsspp.ini"
 if [ ! -f "$INI" ]; then
-  printf '[General]\nCurrentDirectory = %s\n' "$GAMEDIR/roms" > "$INI"
+  printf '[General]\nCurrentDirectory = %s\n[Sound]\nExtraAudioBuffering = True\nAudioBufferSize = 1024\n' "$GAMEDIR/roms" > "$INI"
 fi
 CONTROLS="$GAMEDIR/conf/ppsspp/PSP/SYSTEM/controls.ini"
 [ -f "$CONTROLS" ] || cp "$GAMEDIR/controls.default.ini" "$CONTROLS"

@@ -32,7 +32,7 @@ mkdir -p "$CONFDIR" "$GAMEDIR/roms"
 chmod +x "$GAMEDIR/$BINARY" "$GAMEDIR/vkprobe.${DEVICE_ARCH}" 2>/dev/null
 
 # First run: open the game browser on the port's roms folder
-[ -f "$CONFDIR/ppsspp.ini" ] || printf '[General]\nCurrentDirectory = %s\n' "$GAMEDIR/roms" > "$CONFDIR/ppsspp.ini"
+[ -f "$CONFDIR/ppsspp.ini" ] || printf '[General]\nCurrentDirectory = %s\n[Sound]\nExtraAudioBuffering = True\nAudioBufferSize = 1024\n' "$GAMEDIR/roms" > "$CONFDIR/ppsspp.ini"
 [ -f "$CONFDIR/controls.ini" ] || cp "$GAMEDIR/controls.default.ini" "$CONFDIR/controls.ini"
 # Forget earlier Vulkan failures, or the emulator starts with GLES
 rm -f "$CONFDIR/FailedGraphicsBackends.txt"

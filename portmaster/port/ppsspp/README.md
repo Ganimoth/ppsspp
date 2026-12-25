@@ -64,8 +64,9 @@ By [lcdyk0517](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3
 - **30 FPS limit** in some heavy games, and other settings per game, in `assets/compat.ini`.
 - Faster JIT code, vertex and sound code, fewer Vulkan state changes, and FFmpeg's NEON code for video and sound.
 - Built with Clang 21 using a profile recorded in games.
+- **Larger sound buffers** on the first start, `ExtraAudioBuffering = True` and `AudioBufferSize = 1024` under `[Sound]`. Without them the sound crackled on an RK3326. They delay it a little: for less delay, set them to `False` and `256`.
 
-**An existing `ppsspp.ini` keeps the old values** of the resolution and the sound thread. Set Rendering Resolution to 1x and `SASMixingThread = True` under `[Sound]`, or rename `conf/ppsspp/PSP/SYSTEM/ppsspp.ini` to start with the new defaults.
+**An existing `ppsspp.ini` keeps the old values** of the resolution, the sound thread and the sound buffers. Set Rendering Resolution to 1x, `SASMixingThread = True` under `[CPU]` and the two sound settings above, or rename `conf/ppsspp/PSP/SYSTEM/ppsspp.ini` to start with the new defaults.
 
 Left out: that patch's display, rotation and mouse cursor code (this port has its own), its controller database, and a video change marked by its author as able to corrupt video.
 

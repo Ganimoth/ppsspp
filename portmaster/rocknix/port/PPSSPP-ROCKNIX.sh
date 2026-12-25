@@ -51,7 +51,8 @@ if [ ! -f "$SYSTEM/ppsspp.ini" ]; then
   else
     roms=/storage/roms/psp
     [ -d "$roms" ] || roms="$GAMEDIR"
-    printf '[General]\nCurrentDirectory = %s\n' "$roms" > "$SYSTEM/ppsspp.ini"
+    # The larger sound buffers stop crackling on the RK3326
+    printf '[General]\nCurrentDirectory = %s\n[Sound]\nExtraAudioBuffering = True\nAudioBufferSize = 1024\n' "$roms" > "$SYSTEM/ppsspp.ini"
   fi
 fi
 [ -f "$SYSTEM/controls.ini" ] || cp controls.default.ini "$SYSTEM/controls.ini"
