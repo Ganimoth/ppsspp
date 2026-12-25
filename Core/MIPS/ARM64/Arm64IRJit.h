@@ -81,6 +81,8 @@ private:
 	void FlushAll();
 
 	void WriteConstExit(uint32_t pc);
+	void PrepareColdArea();
+	const u8 *WriteColdJump(uint32_t pc, const u8 *target);
 	void OverwriteExit(int srcOffset, int len, int block_num) override;
 
 	void CompIR_Arith(IRInst inst) override;
@@ -185,6 +187,14 @@ private:
 	void *unwindTable_ = nullptr;
 
 	int jitStartOffset_ = 0;
+
+	// Where the code that rarely runs goes, a piece at a time: jumps to the dispatcher with a PC, which a block needs
+	// at its start and for each exit until it's linked. In the blocks, they'd be a sixth of what the instruction cache
+	// holds. Null if there's no such area.
+	const u8 *coldPtr_ = nullptr;
+	const u8 *coldEnd_ = nullptr;
+	// A jump to the dispatcher in there, for whatever has stored the PC.
+	const u8 *coldDispatcher_ = nullptr;
 	int compilingBlockNum_ = -1;
 	// The block's instructions while compiling, for looking at the next one.
 	const IRInst *compilingInsts_ = nullptr;

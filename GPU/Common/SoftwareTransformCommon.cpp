@@ -158,6 +158,73 @@ static int SpriteDepalByte(const TransformedVertex &a, const TransformedVertex &
 	return (int)(((byte % bytesPerPixel) + bytesPerPixel) % bytesPerPixel);
 }
 
+bool CanTransformUnlit(const DecVtxFormat &fmt) {
+	return fmt.c0fmt == 0 || fmt.c0fmt == DEC_U8_4;
+}
+
+template <bool hasUV, bool hasColor>
+static void TransformUnlitLoop(TransformedVertex *dest, const u8 *decoded, const DecVtxFormat &fmt, int count, const UnlitTransformParams &params) {
+	// Copies, so the compiler knows that writing vertices doesn't change them. The 4x3 ones are read four floats at a time.
+	float world[16]{}, view[16]{}, proj[16];
+	memcpy(world, params.world, 12 * sizeof(float));
+	memcpy(view, params.view, 12 * sizeof(float));
+	memcpy(proj, params.proj, 16 * sizeof(float));
+	const float fogEnd = params.fogEnd, fogSlope = params.fogSlope;
+	const float uScale = params.uScale, vScale = params.vScale;
+	const u32 constColor = params.constColor;
+	const int stride = fmt.stride, uvoff = fmt.uvoff, c0off = fmt.c0off;
+
+	const u8 *src = decoded + fmt.posoff;
+	const u8 *srcUV = decoded + uvoff;
+	const u8 *srcColor = decoded + c0off;
+	for (int i = 0; i < count; i++) {
+		TransformedVertex &vert = dest[i];
+#if defined(_M_SSE) || PPSSPP_ARCH(ARM_NEON)
+		const Vec3f pos(Vec4F32::Load3One((const float *)src).v);
+#else
+		const Vec3f pos((const float *)src);
+#endif
+		const Vec3f viewPos = Vec3ByMatrix43(Vec3ByMatrix43(pos, world), view);
+		const Vec4f clip = Vec3ByMatrix44(viewPos, proj);
+		float uv[2] = {0.0f, 0.0f};
+		if (hasUV) {
+			memcpy(uv, srcUV, sizeof(uv));
+			srcUV += stride;
+		}
+		u32 color = constColor;
+		if (hasColor) {
+			memcpy(&color, srcColor, sizeof(color));
+			srcColor += stride;
+		}
+		memcpy(vert.pos, clip.AsArray(), sizeof(vert.pos));
+		vert.u = uv[0] * uScale;
+		vert.v = uv[1] * vScale;
+		vert.uv_w = 1.0f;
+		vert.fog = (viewPos.z + fogEnd) * fogSlope;
+		vert.color0_32 = color;
+		vert.color1_32 = 0;
+		src += stride;
+	}
+}
+
+void TransformUnlit(TransformedVertex *dest, const u8 *decoded, const DecVtxFormat &fmt, int count, const UnlitTransformParams &params) {
+	const bool hasUV = fmt.uvfmt != 0;
+	const bool hasColor = fmt.c0fmt != 0;
+	if (hasUV) {
+		if (hasColor) {
+			TransformUnlitLoop<true, true>(dest, decoded, fmt, count, params);
+		} else {
+			TransformUnlitLoop<true, false>(dest, decoded, fmt, count, params);
+		}
+	} else {
+		if (hasColor) {
+			TransformUnlitLoop<false, true>(dest, decoded, fmt, count, params);
+		} else {
+			TransformUnlitLoop<false, false>(dest, decoded, fmt, count, params);
+		}
+	}
+}
+
 SoftwareTransformAction RunSoftwareTransform(SoftwareTransformParams &params, int prim, u32 vertType, const DecVtxFormat &decVtxFormat, int numDecodedVerts, int vertsSize, int vertexCount, u16 *&inds, int indsSize, SoftwareTransformResult *result) {
 	// These primitive are not handled.
 	_dbg_assert_(prim != GE_PRIM_KEEP_PREVIOUS && prim != GE_PRIM_TRIANGLE_FAN && prim != GE_PRIM_TRIANGLE_STRIP && prim != GE_PRIM_LINE_STRIP);
@@ -287,8 +354,25 @@ SoftwareTransformAction RunSoftwareTransform(SoftwareTransformParams &params, in
 			GECombineMatrices(geMatrix, worldView, gstate.projMatrix);
 		}
 
+		// Big draws that only end up here because they cross the near plane (MotorStorm: Arctic Edge's terrain) are
+		// usually simple ones.
+		const bool uvFromVerts = gstate.getUVGenMode() == GE_TEXMAP_TEXTURE_COORDS || gstate.getUVGenMode() == GE_TEXMAP_UNKNOWN;
+		const bool unlit = !gstate.isLightingEnabled() && uvFromVerts && !checkGEDepth && CanTransformUnlit(decVtxFormat);
+		if (unlit) {
+			UnlitTransformParams unlitParams{};
+			unlitParams.world = gstate.worldMatrix;
+			unlitParams.view = viewMatrix;
+			unlitParams.proj = projMatrix;
+			unlitParams.fogEnd = fog_end;
+			unlitParams.fogSlope = fog_slope;
+			unlitParams.uScale = widthFactor;
+			unlitParams.vScale = heightFactor;
+			unlitParams.constColor = materialAmbientRGBA.ToRGBA();
+			TransformUnlit(transformed, params.decoded, decVtxFormat, numDecodedVerts, unlitParams);
+		}
+
 		// Okay, need to actually perform the full transform.
-		for (int index = 0; index < numDecodedVerts; index++) {
+		for (int index = unlit ? numDecodedVerts : 0; index < numDecodedVerts; index++) {
 			reader.Goto(index);
 
 			float v[3] = {0, 0, 0};

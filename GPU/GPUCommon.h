@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <list>
+#include <memory>
 
 #include "ppsspp_config.h"
 #include "Common/Common.h"
@@ -9,6 +10,7 @@
 #include "Core/MemMap.h"
 #include "Common/MemoryUtil.h"
 #include "GPU/GPU.h"
+#include "GPU/GeThread.h"
 #include "GPU/Debugger/Record.h"
 #include "GPU/Debugger/Breakpoints.h"
 #include "GPU/GPUDefinitions.h"
@@ -61,7 +63,7 @@ public:
 	GPUCommon &operator=(const GPUCommon &) = delete;
 	// The constructor might run on the loader thread.
 	GPUCommon(GraphicsContext *gfxCtx, Draw::DrawContext *draw);
-	virtual ~GPUCommon() = default;
+	virtual ~GPUCommon();
 
 	virtual void GetStats(StringWriter &w) = 0;
 	virtual std::vector<const VirtualFramebuffer *> GetFramebufferList() const = 0;
@@ -121,6 +123,27 @@ public:
 	virtual void PreExecuteOp(u32 op, u32 diff) {}
 
 	DLResult ProcessDLQueue();
+
+	// Like ProcessDLQueue, but on the GE thread if there is one. What comes out of it is only known after
+	// getting to the GPU through the gpu pointer. A lazy run may wait a little for more work.
+	DLResult StartDLQueue(bool lazy = false);
+	// These may be called without waiting for the GE thread (gpu.Unsynced()).
+	// Queues a stall address update, if that's possible. Otherwise it has to be done the normal way.
+	bool QueueUpdateStall(int listid, u32 newstall);
+	void QueueInvalidateCache(u32 addr, int size, GPUInvalidationType type);
+	void QueuePSPFrame();
+	bool HasVideos() const {
+		return hasVideos_.load(std::memory_order_relaxed);
+	}
+
+	void StartGeThread();
+	void StopGeThread();
+	GeThread *GetGeThread() {
+		return geThread_.get();
+	}
+	void RunGeThreadJob(const GeThread::Job &job);
+	// Drawing got done later than what it was accounted as, in emulated time.
+	void DelaySync(GPUSyncType type, int listid, u64 ticks);
 
 	u32 UpdateStall(int listid, u32 newstall, bool *runList);
 	u32 EnqueueList(u32 listpc, u32 stall, int subIntrBase, PSPPointer<PspGeListArgs> args, bool head, bool *runList);
@@ -434,6 +457,7 @@ protected:
 	void NoteVideoRange(u32 addr, u32 size, u32 rowBytes = 0);
 	void DecimateVideos();
 	std::vector<VideoInfo> videos_;
+	std::atomic<bool> hasVideos_{false};
 
 	int downcount;
 	u64 startingTicks;
@@ -507,6 +531,16 @@ protected:
 	std::string restrictPrimRule_;
 
 private:
+	DLResult ProcessDLQueue(u64 nowTicks, const DisplayPaceInfo &pace);
+	// To the kernel, or to the CPU thread if we're on the GE thread.
+	void TriggerSync(GPUSyncType type, int listid, u64 atTicks);
+	void TriggerInterrupt(int listid, u32 pc, u64 atTicks);
+	bool NextRunIsShort() const;
+	bool CanUseGeThread() const;
+
+	std::unique_ptr<GeThread> geThread_;
+	DisplayPaceInfo pace_{};
+
 	void DoExecuteCall(u32 target);
 	void PopDLQueue();
 	void CompleteFailedList(DisplayList &list);

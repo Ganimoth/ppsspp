@@ -54,7 +54,11 @@ void __GeInit();
 void __GeDoState(PointerWrap &p);
 void __GeShutdown();
 bool __GeTriggerSync(GPUSyncType waitType, int id, u64 atTicks);
-bool __GeTriggerInterrupt(int listid, u32 pc, u64 atTicks);
+// A thread was woken up, possibly by a GE callback.
+void __GeNotifyThreadWoken();
+// Whether some thread might be waiting for the GE, as far as we can tell.
+bool __GeMayWakeThreads();
+void __GeTriggerInterrupt(int listid, u32 pc, u32 cmd, u64 atTicks);
 // Forgets the GE interrupts that have been raised but not taken, as resetting the GE does.
 void __GeCancelRaisedInterrupts(bool interruptRunning);
 void __GeWaitCurrentThread(GPUSyncType type, SceUID waitId, const char *reason);

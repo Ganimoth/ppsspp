@@ -19,6 +19,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cstdint>
 
@@ -201,8 +202,46 @@ struct GPUStatistics {
 };
 
 extern GPUStatistics gpuStats;
-extern GPUCommon *gpu;
-extern GPUCommon *gpu;
+// Set while the GE thread (GeThread.h) may be using the GPU.
+extern std::atomic<bool> g_geThreadActive;
+// Waits for the GE thread to finish what it has been given. Does nothing on the GE thread itself.
+void GeThreadSync();
+// Whether the GE thread still has something to do. CPU thread only.
+bool GeThreadBusy();
+// Schedules the events of finished work, without waiting.
+void GeThreadPoll();
+// Waits if one of the emulated threads might be waiting for the GE.
+void GeThreadBeforeIdle();
+// Whether the GE is busy, and will be for some more time whatever the thread comes up with.
+bool GeThreadKnownToTakeLonger();
+// Around running the CPU. In between, the GE thread doesn't run.
+void GeThreadEnterRunLoop();
+void GeThreadLeaveRunLoop();
+// For save states: finishes everything, including what was left for the next time the CPU runs.
+void GeThreadFinish();
+
+// The global GPU pointer. Going through it waits for the GE thread first, so that everyone can use the
+// GPU, gstate, gstate_c and gpuStats afterwards. Unsynced() is for the few calls that queue work instead.
+class GPUPointer {
+public:
+	GPUPointer &operator=(GPUCommon *ptr) { ptr_ = ptr; return *this; }
+	GPUCommon *operator->() const { return Synced(); }
+	operator GPUCommon *() const { return Synced(); }
+	explicit operator bool() const { return ptr_ != nullptr; }
+	GPUCommon *Unsynced() const { return ptr_; }
+
+private:
+	GPUCommon *Synced() const {
+		if (g_geThreadActive.load(std::memory_order_relaxed)) {
+			GeThreadSync();
+		}
+		return ptr_;
+	}
+
+	GPUCommon *ptr_ = nullptr;
+};
+
+extern GPUPointer gpu;
 
 namespace Draw {
 	class DrawContext;

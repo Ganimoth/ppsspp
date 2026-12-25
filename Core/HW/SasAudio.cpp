@@ -17,6 +17,7 @@
 
 #include <algorithm>
 
+#include "Common/Math/SIMDHeaders.h"
 #include "Common/Profiler/Profiler.h"
 
 #include "Common/Serialize/SerializeFuncs.h"
@@ -142,7 +143,7 @@ void VagDecoder::GetSamples(s16 *outSamples, int numSamples) {
 	const u8 *readp = Memory::GetPointerUnchecked(read_);
 	const u8 *origp = readp;
 
-	for (int i = 0; i < numSamples; i++) {
+	for (int i = 0; i < numSamples; ) {
 		if (curSample == 28) {
 			if (loopAtNextBlock_) {
 				VERBOSE_LOG(Log::SasMix, "Looping VAG from block %d/%d to %d", curBlock_, numBlocks_, loopStartBlock_);
@@ -161,7 +162,10 @@ void VagDecoder::GetSamples(s16 *outSamples, int numSamples) {
 			}
 		}
 		_dbg_assert_(curSample < 28);
-		outSamples[i] = samples[curSample++];
+		const int count = std::min(28 - curSample, numSamples - i);
+		memcpy(outSamples + i, samples + curSample, count * sizeof(s16));
+		curSample += count;
+		i += count;
 	}
 
 	if (readp > origp) {
@@ -471,6 +475,8 @@ void SasInstance::ClearGrainSize() {
 	sendBuffer = nullptr;
 	sendBufferDownsampled = nullptr;
 	sendBufferProcessed = nullptr;
+	delete[] voiceSamples_;
+	voiceSamples_ = nullptr;
 }
 
 void SasInstance::SetGrainSize(int newGrainSize) {
@@ -490,6 +496,8 @@ void SasInstance::SetGrainSize(int newGrainSize) {
 	memset(sendBuffer, 0, sizeof(int) * grainSize * 2);
 	memset(sendBufferDownsampled, 0, sizeof(s16) * grainSize);
 	memset(sendBufferProcessed, 0, sizeof(s16) * grainSize * 2);
+	delete[] voiceSamples_;
+	voiceSamples_ = new s16[grainSize]{};
 }
 
 // How long the Media Engine takes to mix one grain. Measured on a PSP (pspautotests
@@ -580,6 +588,28 @@ bool SasVoice::HaveSamplesEnded() const {
 	}
 }
 
+// Adds a voice to an interleaved stereo buffer. The samples and volumes (up to PSP_SAS_VOL_MAX) fit in 16 bits.
+static void AddScaled(int *out, const s16 *in, int count, int volL, int volR) {
+	int i = 0;
+#if PPSSPP_ARCH(ARM64_NEON)
+	for (; i + 8 <= count; i += 8) {
+		const int16x8_t v = vld1q_s16(in + i);
+		int32x4x2_t a = vld2q_s32(out + i * 2);
+		int32x4x2_t b = vld2q_s32(out + i * 2 + 8);
+		a.val[0] = vsraq_n_s32(a.val[0], vmull_n_s16(vget_low_s16(v), volL), 12);
+		a.val[1] = vsraq_n_s32(a.val[1], vmull_n_s16(vget_low_s16(v), volR), 12);
+		b.val[0] = vsraq_n_s32(b.val[0], vmull_high_n_s16(v, volL), 12);
+		b.val[1] = vsraq_n_s32(b.val[1], vmull_high_n_s16(v, volR), 12);
+		vst2q_s32(out + i * 2, a);
+		vst2q_s32(out + i * 2 + 8, b);
+	}
+#endif
+	for (; i < count; i++) {
+		out[i * 2] += (in[i] * volL) >> 12;
+		out[i * 2 + 1] += (in[i] * volR) >> 12;
+	}
+}
+
 void SasInstance::MixVoice(SasVoice &voice) {
 	switch (voice.type) {
 	case VOICETYPE_VAG:
@@ -633,6 +663,7 @@ void SasInstance::MixVoice(SasVoice &voice) {
 		}
 
 		const bool needsInterp = voicePitch != PSP_SAS_PITCH_BASE || (sampleFrac & PSP_SAS_PITCH_MASK) != 0;
+		s16 *voiceSamples = voiceSamples_;
 		for (int i = delay; i < grainSize; i++) {
 			const int16_t *s = mixTemp_ + (sampleFrac >> PSP_SAS_PITCH_BASE_SHIFT);
 
@@ -656,14 +687,15 @@ void SasInstance::MixVoice(SasVoice &voice) {
 			// Again, we round up by adding (1 << 14) first (*after* multiplying.)
 			sample = ((sample * envelopeValue) + (1 << 14)) >> 15;
 
-			// We mix into this 32-bit temp buffer and clip in a second loop
-			// Ideally, the shift right should be there too but for now I'm concerned about
-			// not overflowing.
-			mixBuffer[i * 2] += (sample * voice.volumeLeft) >> 12;
-			mixBuffer[i * 2 + 1] += (sample * voice.volumeRight) >> 12;
-			sendBuffer[i * 2] += sample * voice.effectLeft >> 12;
-			sendBuffer[i * 2 + 1] += sample * voice.effectRight >> 12;
+			voiceSamples[i] = (s16)sample;
 		}
+
+		// We mix into 32-bit buffers and clip in a second loop.
+		// Ideally, the shift right should be there too but for now I'm concerned about
+		// not overflowing.
+		AddScaled(mixBuffer + delay * 2, voiceSamples + delay, grainSize - delay, voice.volumeLeft, voice.volumeRight);
+		if (voice.effectLeft || voice.effectRight)
+			AddScaled(sendBuffer + delay * 2, voiceSamples + delay, grainSize - delay, voice.effectLeft, voice.effectRight);
 
 		voice.resampleHist[0] = mixTemp_[tempPos - 2];
 		voice.resampleHist[1] = mixTemp_[tempPos - 1];

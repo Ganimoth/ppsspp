@@ -1353,6 +1353,9 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 				} else if (c.cmd == VKRRenderCommand::SCISSOR) {
 					curStepHasScissor_ = true;
 				}
+				if (curStepHasViewport_ && curStepHasScissor_) {
+					break;
+				}
 			}
 			if (clearMask != 0 && !MergeDepthStencilClear(clearMask, clearDepth, clearStencil)) {
 				if (depthLoad == VKRRenderPassLoadAction::CLEAR || stencilLoad == VKRRenderPassLoadAction::CLEAR) {
@@ -1496,7 +1499,7 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 bool VulkanRenderManager::CopyFramebufferToMemory(VKRFramebuffer *src, VkImageAspectFlags aspectBits, int x, int y, int w, int h, Draw::DataFormat destFormat, uint8_t *pixels, int pixelStride, Draw::ReadbackMode mode, const char *tag) {
 	_dbg_assert_(insideFrame_);
 
-	if (!src && mode == Draw::ReadbackMode::OLD_DATA_OK) {
+	if (!src && mode != Draw::ReadbackMode::BLOCK) {
 		// The backbuffer is a different image every frame, so there's no earlier copy of it to hand back.
 		_dbg_assert_msg_(false, "Delayed readback of the backbuffer (%s)", tag);
 		return false;
@@ -1553,7 +1556,7 @@ bool VulkanRenderManager::CopyFramebufferToMemory(VKRFramebuffer *src, VkImageAs
 	step->readback.src = src;
 	step->readback.srcRect.offset = { x, y };
 	step->readback.srcRect.extent = { (uint32_t)w, (uint32_t)h };
-	step->readback.delayed = mode == Draw::ReadbackMode::OLD_DATA_OK;
+	step->readback.mode = mode;
 	step->dependencies.insert(src);
 	step->tag = tag;
 	steps_.push_back(step);
@@ -1564,7 +1567,7 @@ bool VulkanRenderManager::CopyFramebufferToMemory(VKRFramebuffer *src, VkImageAs
 
 	// Need to call this after FlushSync so the pixels are guaranteed to be ready in CPU-accessible VRAM.
 	return queueRunner_.CopyReadbackBuffer(frameData_[vulkan_->GetCurFrame()],
-		mode == Draw::ReadbackMode::OLD_DATA_OK ? src : nullptr, x, y, w, h, aspectBits, srcFormat, destFormat, pixelStride, pixels);
+		src, mode, x, y, w, h, aspectBits, srcFormat, destFormat, pixelStride, pixels);
 }
 
 void VulkanRenderManager::CopyImageToMemorySync(VkImage image, int mipLevel, int x, int y, int w, int h, Draw::DataFormat destFormat, uint8_t *pixels, int pixelStride, const char *tag) {
@@ -1583,7 +1586,7 @@ void VulkanRenderManager::CopyImageToMemorySync(VkImage image, int mipLevel, int
 	FlushSync();
 
 	// Need to call this after FlushSync so the pixels are guaranteed to be ready in CPU-accessible VRAM.
-	queueRunner_.CopyReadbackBuffer(frameData_[vulkan_->GetCurFrame()], nullptr, x, y, w, h, VK_IMAGE_ASPECT_COLOR_BIT, destFormat, destFormat, pixelStride, pixels);
+	queueRunner_.CopyReadbackBuffer(frameData_[vulkan_->GetCurFrame()], nullptr, Draw::ReadbackMode::BLOCK, x, y, w, h, VK_IMAGE_ASPECT_COLOR_BIT, destFormat, destFormat, pixelStride, pixels);
 
 	_dbg_assert_(steps_.empty());
 }
@@ -2322,7 +2325,7 @@ void VKRPipelineLayout::FlushDescSets(VulkanContext *vulkan, int frame, QueuePro
 		// This is where we look up to see if we already have an identical descriptor previously in the array.
 		// We could do a simple custom hash map here that doesn't handle collisions, since those won't matter.
 		// Instead, for now we just check history one item backwards. Good enough, it seems.
-		if (index > start + 1) {
+		if (index > start) {
 			if (descSets[index - 1].count == d.count) {
 				if (!memcmp(descData.data() + d.offset, descData.data() + descSets[index - 1].offset, d.count * sizeof(PackedDescriptor))) {
 					d.set = descSets[index - 1].set;

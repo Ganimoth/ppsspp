@@ -46,6 +46,7 @@
 #include "Core/HLE/sceKernel.h"
 #include "Core/HLE/sceKernelMemory.h"
 #include "Core/HLE/sceKernelThread.h"
+#include "Core/HLE/sceGe.h"
 #include "Core/HLE/sceKernelModule.h"
 #include "Core/HLE/sceKernelInterrupt.h"
 #include "Core/HLE/KernelThreadDebugInterface.h"
@@ -3322,6 +3323,7 @@ void PSPThread::setReturnValue(u64 retval) {
 }
 
 void PSPThread::resumeFromWait() {
+	__GeNotifyThreadWoken();
 	nt.status &= ~THREADSTATUS_WAIT;
 	waitPausedForCallback = false;
 	if (!(nt.status & (THREADSTATUS_WAITSUSPEND | THREADSTATUS_DORMANT | THREADSTATUS_DEAD)))

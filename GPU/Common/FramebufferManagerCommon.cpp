@@ -3750,11 +3750,11 @@ bool FramebufferManagerCommon::GetOutputFramebuffer(GPUDebugBuffer &buffer) {
 // (Except using the GPU might cause problems because of various implementations'
 // dithering behavior and games that expect exact colors like Danganronpa, so we
 // can't entirely be rid of the CPU path.) -- unknown
-void FramebufferManagerCommon::ReadbackFramebuffer(VirtualFramebuffer *vfb, int x, int y, int w, int h, RasterChannel channel, Draw::ReadbackMode mode, u8 *shadow) {
+bool FramebufferManagerCommon::ReadbackFramebuffer(VirtualFramebuffer *vfb, int x, int y, int w, int h, RasterChannel channel, Draw::ReadbackMode mode, u8 *shadow) {
 	PROFILE_THIS_SCOPE("fb_readback");
 	if (w <= 0 || h <= 0) {
 		ERROR_LOG(Log::FrameBuf, "Bad inputs to ReadbackFramebufferSync: %d %d %d %d", x, y, w, h);
-		return;
+		return false;
 	}
 
 	// Note that ReadbackDepthBufferSync can stretch on its own while converting data format, so we don't need to downscale in that case.
@@ -3786,7 +3786,7 @@ void FramebufferManagerCommon::ReadbackFramebuffer(VirtualFramebuffer *vfb, int 
 	} else {
 		if (!Memory::IsValidRange(fb_address + dstByteOffset, dstSize)) {
 			ERROR_LOG_REPORT(Log::G3D, "ReadbackFramebufferSync would write outside of memory, ignoring");
-			return;
+			return false;
 		}
 		destPtr = Memory::GetPointerWriteUnchecked(fb_address + dstByteOffset);
 	}
@@ -3795,13 +3795,14 @@ void FramebufferManagerCommon::ReadbackFramebuffer(VirtualFramebuffer *vfb, int 
 	// Right now that's always 8888.
 	DEBUG_LOG(Log::FrameBuf, "Reading framebuffer to mem, fb_address = %08x, ptr=%p", fb_address, destPtr);
 
+	bool success;
 	if (channel == RASTER_DEPTH) {
 		_assert_msg_(vfb && vfb->z_address != 0 && vfb->z_stride != 0, "Depth buffer invalid");
-		ReadbackDepthbuffer(vfb->fbo,
+		success = ReadbackDepthbuffer(vfb->fbo,
 			x * vfb->renderScaleFactor, y * vfb->renderScaleFactor,
 			w * vfb->renderScaleFactor, h * vfb->renderScaleFactor, (uint16_t *)destPtr, stride, w, h, mode);
 	} else {
-		draw_->CopyFramebufferToMemory(vfb->fbo, channel == RASTER_COLOR ? Draw::Aspect::COLOR_BIT : Draw::Aspect::DEPTH_BIT, x, y, w, h, destFormat, destPtr, stride, mode, "ReadbackFramebufferSync");
+		success = draw_->CopyFramebufferToMemory(vfb->fbo, channel == RASTER_COLOR ? Draw::Aspect::COLOR_BIT : Draw::Aspect::DEPTH_BIT, x, y, w, h, destFormat, destPtr, stride, mode, "ReadbackFramebufferSync");
 	}
 
 	if (!shadow) {
@@ -3815,6 +3816,7 @@ void FramebufferManagerCommon::ReadbackFramebuffer(VirtualFramebuffer *vfb, int 
 	} else {
 		gpuStats.perFrame.numReadbacks++;
 	}
+	return success;
 }
 
 bool FramebufferManagerCommon::ReadbackStencilbuffer(Draw::Framebuffer *fbo, int x, int y, int w, int h, uint8_t *pixels, int pixelsStride, Draw::ReadbackMode mode) {
@@ -3931,12 +3933,25 @@ void FramebufferManagerCommon::ReadFramebufferToMemory(VirtualFramebuffer *vfb, 
 		return;
 	}
 
+	// For games that only need to know about what was drawn, a few frames ago is soon enough, and doesn't stall. A small
+	// piece can follow something across the screen, so what matters is what was in it then, not what was at the same
+	// place. The first time there's nothing old yet, so those wait.
+	constexpr int SMALL_PIECE = 32 * 32;
+	const bool delayed = useShadow && PSP_CoreParameter().compat.flags().ReadbackShadowDelayed;
+	const bool smallPiece = delayed && w * h <= SMALL_PIECE;
+
 	// This handles any required stretching internally.
-	if (useShadow) {
+	if (smallPiece) {
+		if (!ReadbackFramebuffer(vfb, x, y, w, h, channel, Draw::ReadbackMode::OLD_PIECE_OK)) {
+			ReadbackFramebuffer(vfb, x, y, w, h, channel, mode);
+		}
+	} else if (useShadow) {
 		// The shadow covers all of the buffer that can be read, in its memory layout.
 		std::vector<u8> &shadow = readbackShadows_[vfb];
 		shadow.resize((size_t)vfb->fb_stride * vfb->bufferHeight * BufferFormatBytesPerPixel(vfb->fb_format));
-		ReadbackFramebuffer(vfb, 0, 0, ShadowWidth(vfb), vfb->bufferHeight, channel, mode, shadow.data());
+		if (!delayed || !ReadbackFramebuffer(vfb, 0, 0, ShadowWidth(vfb), vfb->bufferHeight, channel, Draw::ReadbackMode::OLD_DATA_OK, shadow.data())) {
+			ReadbackFramebuffer(vfb, 0, 0, ShadowWidth(vfb), vfb->bufferHeight, channel, mode, shadow.data());
+		}
 		vfb->readbackShadowValid = true;
 		vfb->usageFlags |= FB_USAGE_DOWNLOAD;
 		if (!ReadFromShadow(vfb, x, y, w, h)) {

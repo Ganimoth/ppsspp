@@ -446,4 +446,128 @@ inline const u8 *GenerateArm64VfpuMultiDot(Arm64Gen::ARM64XEmitter *e, Arm64Gen:
 	return start;
 }
 
+// GenerateArm64VfpuMultiDot() for ordinary numbers, in a quarter less time. Anything else goes to general, which is
+// what that returned: a vector lane that's below 2^-47 but not zero, a product from about 2^53, inf, NaN, or a rounding
+// mode that's not to nearest. Same registers, and the operands stay as they are until it's decided.
+//
+// On a Cortex-A35 each instruction on a full register takes two cycles, whichever it is, and on half a register one.
+inline const u8 *GenerateArm64VfpuMultiDotFast(Arm64Gen::ARM64XEmitter *e, Arm64Gen::ARM64FloatEmitter *fp, int terms, const u8 *general) {
+	using namespace Arm64Gen;
+	auto D = [](ARM64Reg q) { return EncodeRegToDouble(q); };
+	const u8 *start = e->AlignCode16();
+	const ARM64Reg X[4] = { Q0, Q1, Q2, Q3 };
+	const ARM64Reg Y = Q4;
+	const ARM64Reg E[4] = { Q19, Q20, Q21, Q22 };
+	const ARM64Reg P[4] = { Q23, Q24, Q25, Q26 };
+	const ARM64Reg T[4] = { Q28, Q29, Q30, Q31 };
+	const ARM64Reg YE = Q5, YM = Q6, ONE = Q7, TOP = Q16, TOPMASK = Q17, SIGNEXP = Q18, small = Q27;
+
+	// The signs and exponents alone are floats, powers of two, so one multiply adds the exponents, multiplies the signs
+	// and makes zero of zeroes and denormals. The vector's are scaled by 2^75, so that no product that's not zero gets
+	// an exponent below 28. Then a zero is always shifted out completely below.
+	e->MRS(X16, FIELD_FPCR);
+	fp->MVNI(32, SIGNEXP, 0x7F, 16, true);  // 0xFF800000
+	fp->MOVI(32, D(T[0]), 0x65, 24);  // 2^75
+	fp->SHL(32, YM, Y, 8);
+	fp->AND(YE, Y, SIGNEXP);
+	// Whether a lane of the vector is too small for that, in its upper half without the sign, but not zero.
+	fp->SHRN(16, D(small), Y, 16);
+	fp->MOVI(32, TOP, 0x40, 24);
+	fp->ORR(32, YM, 0x80, 24);
+	fp->FMUL(32, YE, YE, T[0], 0);
+	fp->SHL(16, D(small), D(small), 1);
+	fp->MOVI(16, D(T[1]), 0x50, 8);
+	fp->MOVI(32, TOPMASK, 0xC0, 24);
+	fp->USHR(32, YM, YM, 5);
+	fp->CMHI(16, D(T[1]), D(T[1]), D(small));
+	e->TSTI2R(X16, 3 << 22);
+	for (int i = 0; i < terms; i++)
+		fp->SHL(32, P[i], X[i], 7);
+	fp->AND(D(small), D(small), D(T[1]));
+	FixupBranch nearest = e->B(CC_EQ);
+	e->B(general);
+	e->SetJumpTarget(nearest);
+	for (int i = 0; i < terms; i++)
+		fp->AND(E[i], X[i], SIGNEXP);
+	for (int i = 0; i < terms; i++)
+		fp->BIT(P[i], TOP, TOPMASK);
+	for (int i = 0; i < terms; i++)
+		fp->FMUL(32, E[i], E[i], YE, i);
+
+	// The significands, shifted up by 7 and 3, so the top half of twice the product is the product with 2 extra bits.
+	// The low half of the product has the bits dropped, and the lowest one kept on top, which may be there for the
+	// round-to-odd.
+	fp->MOVI(32, ONE, 1);
+	for (int i = 0; i < terms; i++) {
+		fp->MUL(32, T[i], P[i], YM, i);
+		fp->SQDMULH(32, P[i], P[i], YM, i);
+	}
+	for (int i = 0; i < terms; i++)
+		fp->UMIN(32, T[i], T[i], ONE);
+	for (int i = 0; i < terms; i++)
+		fp->ORR(P[i], P[i], T[i]);
+
+	// The signs as 1 or -1 (T), and the exponents. Those are in the lowest byte, where the shift takes them from, with
+	// the sign above it, which working in bytes leaves alone.
+	const ARM64Reg emax = YE, least = YM, tmp = ONE, C28 = TOP, bad = TOPMASK;
+	for (int i = 0; i < terms; i++)
+		fp->SSHR(32, T[i], E[i], 31);
+	fp->MOVI(32, C28, 28);
+	for (int i = 0; i < terms; i++)
+		fp->USHR(32, E[i], E[i], 23);
+	for (int i = 0; i < terms; i++)
+		fp->ORR(32, T[i], 1, 0);
+	fp->UMAX(8, emax, E[0], E[1]);
+	if (terms >= 3)
+		fp->UMAX(8, tmp, E[2], terms == 4 ? E[3] : C28);
+	if (terms != 3)
+		fp->UMAX(8, emax, emax, C28);
+	if (terms >= 3)
+		fp->UMAX(8, emax, emax, tmp);
+	fp->MOVI(8, bad, 0xFF);
+	fp->SUB(8, least, emax, C28);
+	fp->CMEQ(8, bad, bad, emax);
+	for (int i = 0; i < terms; i++)
+		fp->UMAX(8, E[i], E[i], least);
+	fp->XTN(16, D(bad), bad);
+	for (int i = 0; i < terms; i++)
+		fp->SUB(8, E[i], E[i], emax);
+	fp->ORR(D(bad), D(bad), D(small));
+
+	// Align to the largest exponent by truncation, apply the signs, and sum exactly.
+	for (int i = 0; i < terms; i++)
+		fp->USHL(32, P[i], P[i], E[i]);
+	fp->UMOV(64, X17, bad, 0);
+	fp->BIC(32, emax, 1, 8);
+	fp->MOVI(32, tmp, 225);
+	const ARM64Reg sum = P[0];
+	fp->MUL(32, P[0], P[0], T[0]);
+	fp->MUL(32, P[1], P[1], T[1]);
+	if (terms >= 3)
+		fp->MLA(32, P[0], P[2], T[2]);
+	if (terms == 4)
+		fp->MLA(32, P[1], P[3], T[3]);
+	FixupBranch ordinary = e->CBZ(X17);
+	e->B(general);
+	e->SetJumpTarget(ordinary);
+	fp->SUB(32, emax, emax, tmp);
+	fp->ADD(32, sum, P[0], P[1]);
+
+	// As in the general one, but the exponent can't get too large.
+	fp->MOVI(32, Q1, 0x80, 24);
+	fp->ABS(32, Q3, sum);
+	fp->USHR(32, Q3, Q3, 2);
+	fp->UCVTF(32, Q0, Q3);
+	fp->CMTST(32, Q3, Q3, Q3);
+	fp->USHR(32, Q2, Q0, 23);
+	fp->ADD(32, Q2, Q2, emax);
+	fp->SLI(32, Q0, Q2, 23);
+	fp->CMGT(32, Q2, Q2);
+	fp->AND(Q3, Q3, Q2);
+	fp->AND(Q0, Q0, Q3);
+	fp->BIT(Q0, sum, Q1);
+	e->RET();
+	return start;
+}
+
 }  // namespace MIPSComp

@@ -333,10 +333,14 @@ void Arm64JitBackend::GenerateFixedCode(MIPSState *mipsState) {
 	unwind_.push_back(vfpuUnwind);
 	vfpuDot_ = GenerateArm64VfpuDotCall(this, &fp_, CTXREG, vfpuDotSpecial_, &vfpuUnwind);
 	unwind_.push_back(vfpuUnwind);
+	const u8 *generalMultiDot[5]{};
 	for (int terms = 2; terms <= 4; terms++) {
-		vfpuMultiDot_[terms] = GenerateArm64VfpuMultiDot(this, &fp_, CTXREG, terms, &vfpuUnwind);
+		generalMultiDot[terms] = GenerateArm64VfpuMultiDot(this, &fp_, CTXREG, terms, &vfpuUnwind);
 		unwind_.push_back(vfpuUnwind);
 	}
+	// The ones that are used most, next to each other. They have no frame.
+	for (int terms = 2; terms <= 4; terms++)
+		vfpuMultiDot_[terms] = GenerateArm64VfpuMultiDotFast(this, &fp_, terms, generalMultiDot[terms]);
 
 	// Leave this at the end, add more stuff above.
 	if (enableDisasm) {

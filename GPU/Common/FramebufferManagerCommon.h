@@ -613,7 +613,8 @@ public:
 
 protected:
 	// With shadow, writes there instead of to PSP memory, at the same offsets from the buffer's address.
-	virtual void ReadbackFramebuffer(VirtualFramebuffer *vfb, int x, int y, int w, int h, RasterChannel channel, Draw::ReadbackMode mode, u8 *shadow = nullptr);
+	// Returns false if there was nothing to give yet, for the modes that allow old data.
+	virtual bool ReadbackFramebuffer(VirtualFramebuffer *vfb, int x, int y, int w, int h, RasterChannel channel, Draw::ReadbackMode mode, u8 *shadow = nullptr);
 	bool ReadFromShadow(VirtualFramebuffer *vfb, int x, int y, int w, int h);
 	static int ShadowWidth(const VirtualFramebuffer *vfb) {
 		return std::min((int)vfb->bufferWidth, (int)vfb->fb_stride);

@@ -448,6 +448,19 @@ struct BoundingBoxConsts {
 	Vec4F32 vpZScale;
 };
 
+static __forceinline BoundingBoxConsts GetBoundingBoxConsts(const float *cullMatrix) {
+	BoundingBoxConsts c;
+	c.col0 = Vec4F32::Load(cullMatrix);
+	c.col1 = Vec4F32::Load(cullMatrix + 4);
+	c.col2 = Vec4F32::Load(cullMatrix + 8);
+	c.tx = Vec4F32::Splat(cullMatrix[12]);
+	c.ty = Vec4F32::Splat(cullMatrix[13]);
+	c.tz = Vec4F32::Splat(cullMatrix[14]);
+	c.tw = Vec4F32::Splat(cullMatrix[15]);
+	c.vpZScale = Vec4F32::Splat(gstate.getViewportZScale());
+	return c;
+}
+
 // Four vertices. depthClip is a template parameter so that it costs nothing in the loop: as a variable, the
 // compiler rebuilt a lane mask from it for every four.
 template<u32 posFmt, bool depthClip>
@@ -500,15 +513,7 @@ static __forceinline void BoundingBoxStep(BoundingBoxState &s, const BoundingBox
 // than the transform.
 template<u32 posFmt, u32 idxFmt, bool depthClip>
 static void ScanBoundingBox(BoundingBoxState &result, const float *cullMatrix, const s8 *srcdata, const void *idata, int stride, int vertexCount) {
-	BoundingBoxConsts c;
-	c.col0 = Vec4F32::Load(cullMatrix);
-	c.col1 = Vec4F32::Load(cullMatrix + 4);
-	c.col2 = Vec4F32::Load(cullMatrix + 8);
-	c.tx = Vec4F32::Splat(cullMatrix[12]);
-	c.ty = Vec4F32::Splat(cullMatrix[13]);
-	c.tz = Vec4F32::Splat(cullMatrix[14]);
-	c.tw = Vec4F32::Splat(cullMatrix[15]);
-	c.vpZScale = Vec4F32::Splat(gstate.getViewportZScale());
+	const BoundingBoxConsts c = GetBoundingBoxConsts(cullMatrix);
 
 	// A local, so that it stays in registers.
 	BoundingBoxState s;
@@ -527,6 +532,179 @@ static void ScanBoundingBox(BoundingBoxState &result, const float *cullMatrix, c
 	result = s;
 }
 
+#if PPSSPP_ARCH(ARM64_NEON)
+
+// Only these four vertices, which are known to be in front of the near plane.
+template<u32 posFmt, u32 idxFmt>
+static void ScanBoundingBoxPicked(BoundingBoxState &s, const float *cullMatrix, const s8 *srcdata, const void *idata, int stride, const int picked[4]) {
+	BoundingBoxStep<posFmt, false>(s, GetBoundingBoxConsts(cullMatrix),
+		BoundingBoxVertex<idxFmt>(srcdata, idata, stride, picked[0]), BoundingBoxVertex<idxFmt>(srcdata, idata, stride, picked[1]),
+		BoundingBoxVertex<idxFmt>(srcdata, idata, stride, picked[2]), BoundingBoxVertex<idxFmt>(srcdata, idata, stride, picked[3]));
+}
+
+// The box around the vertices, as the PSP sees them. Costs a quarter of a scan. Lane 3 is garbage.
+template<u32 posFmt, u32 idxFmt>
+static void ObjectBounds(const s8 *srcdata, const void *idata, int stride, int vertexCount, float32x4_t *center, float32x4_t *extent) {
+	float32x4_t minPos, maxPos;
+	if constexpr (posFmt == GE_VTYPE_POS_8BIT) {
+		int8x8_t mn = vdup_n_s8(127), mx = vdup_n_s8(-128);
+		for (int i = 0; i < vertexCount; i++) {
+			const int8x8_t p = vreinterpret_s8_s32(vld1_dup_s32((const int32_t *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i)));
+			mn = vmin_s8(mn, p);
+			mx = vmax_s8(mx, p);
+		}
+		minPos = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(vmovl_s8(mn)))), 1.0f / 128.0f);
+		maxPos = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(vmovl_s8(mx)))), 1.0f / 128.0f);
+	} else if constexpr (posFmt == GE_VTYPE_POS_16BIT) {
+		// Two at a time, so that they don't wait for each other.
+		int16x4_t mn0 = vdup_n_s16(32767), mx0 = vdup_n_s16(-32768);
+		int16x4_t mn1 = mn0, mx1 = mx0;
+		int i = 0;
+		for (; i + 2 <= vertexCount; i += 2) {
+			const int16x4_t p0 = vld1_s16((const s16 *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i));
+			const int16x4_t p1 = vld1_s16((const s16 *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i + 1));
+			mn0 = vmin_s16(mn0, p0);
+			mn1 = vmin_s16(mn1, p1);
+			mx0 = vmax_s16(mx0, p0);
+			mx1 = vmax_s16(mx1, p1);
+		}
+		if (i < vertexCount) {
+			const int16x4_t p = vld1_s16((const s16 *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i));
+			mn0 = vmin_s16(mn0, p);
+			mx0 = vmax_s16(mx0, p);
+		}
+		minPos = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vmin_s16(mn0, mn1))), 1.0f / 32768.0f);
+		maxPos = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vmax_s16(mx0, mx1))), 1.0f / 32768.0f);
+	} else {
+		// A NaN stays, and then fails every comparison made with it.
+		float32x4_t mn0 = vdupq_n_f32(FLT_MAX), mx0 = vdupq_n_f32(-FLT_MAX);
+		float32x4_t mn1 = mn0, mx1 = mx0;
+		int i = 0;
+		for (; i + 2 <= vertexCount; i += 2) {
+			const float32x4_t p0 = vld1q_f32((const float *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i));
+			const float32x4_t p1 = vld1q_f32((const float *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i + 1));
+			mn0 = vminq_f32(mn0, p0);
+			mn1 = vminq_f32(mn1, p1);
+			mx0 = vmaxq_f32(mx0, p0);
+			mx1 = vmaxq_f32(mx1, p1);
+		}
+		if (i < vertexCount) {
+			const float32x4_t p = vld1q_f32((const float *)BoundingBoxVertex<idxFmt>(srcdata, idata, stride, i));
+			mn0 = vminq_f32(mn0, p);
+			mx0 = vmaxq_f32(mx0, p);
+		}
+		minPos = vminq_f32(mn0, mn1);
+		maxPos = vmaxq_f32(mx0, mx1);
+	}
+	const float32x4_t half = vdupq_n_f32(0.5f);
+	*center = vmulq_f32(vaddq_f32(minPos, maxPos), half);
+	*extent = vmulq_f32(vsubq_f32(maxPos, minPos), half);
+}
+
+enum class BoxResult {
+	Unsure,  // Has to look at every vertex.
+	Outside,  // Every vertex is outside the same side of the clipping cube.
+	InsideZ,  // Every vertex is between the near and far planes, and in the depth range, with room to spare.
+};
+
+// What the box around the vertices tells about all of them. Everything's linear, so what holds for its corners holds
+// for what's in it. Only answers when it's so clear that rounding can't make a difference to what a scan finds.
+static BoxResult TestObjectBounds(const float *cullMatrix, float32x4_t center, float32x4_t extent) {
+	const float32x4_t absCenter = vaddq_f32(vabsq_f32(center), extent);
+	float c4[4], e4[4], a4[4];
+	vst1q_f32(c4, center);
+	vst1q_f32(e4, extent);
+	vst1q_f32(a4, absCenter);
+	const float32x4_t col[4] = { vld1q_f32(cullMatrix), vld1q_f32(cullMatrix + 4), vld1q_f32(cullMatrix + 8), vld1q_f32(cullMatrix + 12) };
+	// The distances to the sides: w + x, w - x, w + y, w - y, and w + z, w - z, w, w. Each with how far the box reaches
+	// from its center, and the size of the terms, which rounding is relative to.
+	static const float signs[8] = { 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 0.0f, 0.0f };
+	const float32x4_t signXY = vld1q_f32(signs);
+	const float32x4_t signZ = vld1q_f32(signs + 4);
+	float32x4_t dist[2], reach[2], size[2];
+	auto side = [&](int j, float32x4_t c, float32x4_t other, int axis) {
+		const float32x4_t w = vdupq_laneq_f32(c, 3);
+		const float32x4_t sum = vaddq_f32(w, other);
+		const float32x4_t abs = vaddq_f32(vabsq_f32(w), vabsq_f32(other));
+		if (axis == 3) {
+			dist[j] = sum;
+			reach[j] = vdupq_n_f32(0.0f);
+			size[j] = abs;
+			return;
+		}
+		dist[j] = vaddq_f32(dist[j], vmulq_n_f32(sum, c4[axis]));
+		reach[j] = vaddq_f32(reach[j], vmulq_n_f32(vabsq_f32(sum), e4[axis]));
+		size[j] = vaddq_f32(size[j], vmulq_n_f32(abs, a4[axis]));
+	};
+	for (int axis = 3; axis >= 0; axis--) {
+		// x, x, y, y and z, z, z, z
+		const float32x4_t c = col[axis];
+		side(0, c, vmulq_f32(vcombine_f32(vdup_laneq_f32(c, 0), vdup_laneq_f32(c, 1)), signXY), axis);
+		side(1, c, vmulq_f32(vdupq_laneq_f32(c, 2), signZ), axis);
+	}
+	constexpr float ROUNDING = 1.0f / 65536.0f;
+	const float32x4_t marginXY = vmulq_n_f32(size[0], ROUNDING);
+	const float32x4_t marginZ = vmulq_n_f32(size[1], ROUNDING);
+	const float32x4_t zero = vdupq_n_f32(0.0f);
+
+	if (vmaxvq_u32(vcltq_f32(vaddq_f32(vaddq_f32(dist[0], reach[0]), marginXY), zero)) != 0) {
+		return BoxResult::Outside;
+	}
+	// The scan moves the Z sides out by this much at a w of 1, divided by w. So that needs a w that's not near 0.
+	constexpr float DELTA_Z = 0.0000305f;
+	const float32x4_t nearest = vsubq_f32(vsubq_f32(dist[1], reach[1]), marginZ);
+	const float minW = vgetq_lane_f32(nearest, 2);
+	if (!(minW > 0.0f)) {
+		return BoxResult::Unsure;
+	}
+	const float32x4_t farthest = vaddq_f32(vaddq_f32(dist[1], reach[1]), vaddq_f32(marginZ, vdupq_n_f32(DELTA_Z * 1.01f / minW)));
+	if (vmaxv_u32(vclt_f32(vget_low_f32(farthest), vget_low_f32(zero))) != 0) {
+		return BoxResult::Outside;
+	}
+	if (!(vgetq_lane_f32(nearest, 0) > 0.0f) || !(vgetq_lane_f32(nearest, 1) > 0.0f)) {
+		return BoxResult::Unsure;
+	}
+
+	// Then the screen Z has to be clear of all limits, too.
+	const int depthRangeMin = gstate.getDepthRangeMin();
+	const int depthRangeMax = gstate.getDepthRangeMax();
+	if (depthRangeMin == 0 && depthRangeMax == 0xFFFF && !needFragmentDepthClamp()) {
+		return BoxResult::InsideZ;
+	}
+	// z / w at the corners. For a w that's over 0, all others are between those.
+	static const float cornerX[4] = { -1.0f, 1.0f, -1.0f, 1.0f };
+	static const float cornerY[4] = { -1.0f, -1.0f, 1.0f, 1.0f };
+	auto corners = [&](int lane, float32x4_t *lo, float32x4_t *hi) {
+		float m[4];
+		for (int i = 0; i < 4; i++) {
+			m[i] = cullMatrix[i * 4 + lane];
+		}
+		const float mid = (m[0] * c4[0] + m[1] * c4[1]) + (m[2] * c4[2] + m[3]);
+		const float32x4_t xy = vaddq_f32(vaddq_f32(vmulq_n_f32(vld1q_f32(cornerX), m[0] * e4[0]), vmulq_n_f32(vld1q_f32(cornerY), m[1] * e4[1])), vdupq_n_f32(mid));
+		const float32x4_t z = vdupq_n_f32(m[2] * e4[2]);
+		*lo = vsubq_f32(xy, z);
+		*hi = vaddq_f32(xy, z);
+	};
+	float32x4_t z0, z1, w0, w1;
+	corners(2, &z0, &z1);
+	corners(3, &w0, &w1);
+	const float32x4_t r0 = vdivq_f32(z0, w0);
+	const float32x4_t r1 = vdivq_f32(z1, w1);
+	const float error = 4.0f * vgetq_lane_f32(marginZ, 0) / minW;
+	const float minRatio = vminvq_f32(vminq_f32(r0, r1)) - error;
+	const float maxRatio = vmaxvq_f32(vmaxq_f32(r0, r1)) + error;
+	const float scale = gstate.getViewportZScale();
+	const float offset = gstate.getViewportZCenter();
+	const float minZ = std::min(minRatio * scale, maxRatio * scale) + offset - 1.0f;
+	const float maxZ = std::max(minRatio * scale, maxRatio * scale) + offset + 1.0f;
+	if (minZ > (float)depthRangeMin && maxZ < (float)depthRangeMax && minZ > 0.0f && maxZ < 65535.0f) {
+		return BoxResult::InsideZ;
+	}
+	return BoxResult::Unsure;
+}
+
+#endif
+
 template<u32 posFmt, u32 idxFmt>
 static bool TestBoundingBoxFast(const float *cullMatrix, const void *vdata, const void *idata, int vertexCount, const VertexDecoder *dec, bool cpuCullSupported, ClipInfoFlags *clipInfoFlags, bool *behindNear) {
 	const int stride = dec->VertexSize();
@@ -534,7 +712,38 @@ static bool TestBoundingBoxFast(const float *cullMatrix, const void *vdata, cons
 	const bool depthClip = gstate.isDepthClipEnabled();
 
 	BoundingBoxState s;
-	if (depthClip) {
+	bool scan = true;
+#if PPSSPP_ARCH(ARM64_NEON)
+	// Most draws are clearly on or off the screen, which the box around their vertices tells, without transforming them
+	// all. It's not worth it for a few.
+	constexpr int MIN_BOX_VERTICES = 16;
+	if (vertexCount >= MIN_BOX_VERTICES) {
+		float32x4_t center, extent;
+		ObjectBounds<posFmt, idxFmt>(srcdata, idata, stride, vertexCount, &center, &extent);
+		const BoxResult box = TestObjectBounds(cullMatrix, center, extent);
+		if (box == BoxResult::Outside) {
+			return false;
+		}
+		if (box == BoxResult::InsideZ) {
+			// Then what's left to find is a vertex on the inside of each other side, and two that differ in Z. Four of
+			// them will usually do. All others would add nothing to what's checked below.
+			const int picked[4] = { 0, vertexCount / 3, vertexCount * 2 / 3, vertexCount - 1 };
+			ScanBoundingBoxPicked<posFmt, idxFmt>(s, cullMatrix, srcdata, idata, stride, picked);
+			scan = !AnyCompareBitsSet(s.insideLeft) || !AnyCompareBitsSet(s.insideRight) || !AnyCompareBitsSet(s.insideTop) || !AnyCompareBitsSet(s.insideBottom);
+			if (!scan) {
+				// Is it flat? With the offset, which can round two depths to the same.
+				const float vpZOffset = gstate.getViewportZCenter();
+				scan = vminvq_f32(s.minZ.v) + vpZOffset == vmaxvq_f32(s.maxZ.v) + vpZOffset;
+			}
+			if (scan) {
+				s = BoundingBoxState();
+			}
+		}
+	}
+#endif
+	if (!scan) {
+		// Already have it.
+	} else if (depthClip) {
 		ScanBoundingBox<posFmt, idxFmt, true>(s, cullMatrix, srcdata, idata, stride, vertexCount);
 	} else {
 		ScanBoundingBox<posFmt, idxFmt, false>(s, cullMatrix, srcdata, idata, stride, vertexCount);
@@ -1936,6 +2145,13 @@ void DrawEngineCommon::CommitDepthDraw(const DepthDraw &draw, int vertexCount, i
 	batch.indexCount += vertexCount;
 	batch.vertexCount += numDecoded;
 	batch.draws.push_back(draw);
+
+	// Don't leave all of it for the end of the list, where the game might be waiting for it already
+	// (Syphon Filter: Logan's Shadow).
+	constexpr int SUBMIT_INDICES = 1024;
+	if (batch.indexCount >= SUBMIT_INDICES) {
+		depthWorker_->Submit();
+	}
 }
 
 void DrawEngineCommon::SubmitQueuedDepth() {

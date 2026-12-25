@@ -1,3 +1,4 @@
+#include <cstring>
 #include <unordered_map>
 
 #include "Common/Data/Convert/SmallDataConvert.h"
@@ -1251,6 +1252,48 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 	VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 
 	bool pipelineOK = false;
+	bool descriptorValid = false;
+	VkDescriptorSet lastDescriptorSet = VK_NULL_HANDLE;
+	VkPipelineLayout lastDescriptorLayout = VK_NULL_HANDLE;
+	uint32_t lastUboOffsets[3]{};
+	uint32_t lastNumUboOffsets = 0;
+	auto bindDescriptorSet = [&](VkDescriptorSet set, uint32_t count, const uint32_t *offsets) {
+		if (!descriptorValid || pipelineLayout != lastDescriptorLayout || set != lastDescriptorSet ||
+			count != lastNumUboOffsets || std::memcmp(offsets, lastUboOffsets, count * sizeof(uint32_t)) != 0) {
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, count, offsets);
+			lastDescriptorSet = set;
+			lastDescriptorLayout = pipelineLayout;
+			lastNumUboOffsets = count;
+			std::memcpy(lastUboOffsets, offsets, count * sizeof(uint32_t));
+			descriptorValid = true;
+		}
+	};
+
+	VkBuffer lastVertexBuffers[2]{};
+	VkDeviceSize lastVertexOffsets[2]{};
+	uint32_t lastVertexBufferCount = 0;
+	auto bindVertexBuffers = [&](uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets) {
+		if (count != lastVertexBufferCount ||
+			std::memcmp(buffers, lastVertexBuffers, count * sizeof(VkBuffer)) != 0 ||
+			std::memcmp(offsets, lastVertexOffsets, count * sizeof(VkDeviceSize)) != 0) {
+			vkCmdBindVertexBuffers(cmd, 0, count, buffers, offsets);
+			std::memcpy(lastVertexBuffers, buffers, count * sizeof(VkBuffer));
+			std::memcpy(lastVertexOffsets, offsets, count * sizeof(VkDeviceSize));
+			lastVertexBufferCount = count;
+		}
+	};
+
+	bool indexBufferValid = false;
+	VkBuffer lastIndexBuffer = VK_NULL_HANDLE;
+	VkDeviceSize lastIndexOffset = 0;
+	auto bindIndexBuffer = [&](VkBuffer buffer, VkDeviceSize offset) {
+		if (!indexBufferValid || buffer != lastIndexBuffer || offset != lastIndexOffset) {
+			vkCmdBindIndexBuffer(cmd, buffer, offset, VK_INDEX_TYPE_UINT16);
+			lastIndexBuffer = buffer;
+			lastIndexOffset = offset;
+			indexBufferValid = true;
+		}
+	};
 
 	int lastStencilWriteMask = -1;
 	int lastStencilCompareMask = -1;
@@ -1310,6 +1353,7 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 
 				if (pipeline != VK_NULL_HANDLE) {
 					vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+					descriptorValid = false;
 					descSets = &c.graphics_pipeline.pipelineLayout->frameData[curFrame].descSets_;
 					pipelineLayout = c.graphics_pipeline.pipelineLayout->pipelineLayout;
 					_dbg_assert_(pipelineLayout != VK_NULL_HANDLE);
@@ -1392,11 +1436,11 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 				_dbg_assert_(c.drawIndexed.descSetIndex < descSets->size());
 				VkDescriptorSet set = (*descSets)[c.drawIndexed.descSetIndex].set;
 				_dbg_assert_(set != VK_NULL_HANDLE);
-				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, c.drawIndexed.numUboOffsets, c.drawIndexed.uboOffsets);
-				vkCmdBindIndexBuffer(cmd, c.drawIndexed.ibuffer, c.drawIndexed.ioffset, VK_INDEX_TYPE_UINT16);
+				bindDescriptorSet(set, c.drawIndexed.numUboOffsets, c.drawIndexed.uboOffsets);
+				bindIndexBuffer(c.drawIndexed.ibuffer, c.drawIndexed.ioffset);
 				const VkBuffer vbuffers[2] = { c.drawIndexed.vbuffer, c.drawIndexed.vbuffer1 };
 				const VkDeviceSize voffsets[2] = { c.drawIndexed.voffset, c.drawIndexed.voffset1 };
-				vkCmdBindVertexBuffers(cmd, 0, c.drawIndexed.vbuffer1 ? 2 : 1, vbuffers, voffsets);
+				bindVertexBuffers(c.drawIndexed.vbuffer1 ? 2 : 1, vbuffers, voffsets);
 				vkCmdDrawIndexed(cmd, c.drawIndexed.count, c.drawIndexed.instances, 0, 0, 0);
 			}
 			break;
@@ -1406,11 +1450,11 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 				_dbg_assert_(c.draw.descSetIndex < descSets->size());
 				VkDescriptorSet set = (*descSets)[c.draw.descSetIndex].set;
 				_dbg_assert_(set != VK_NULL_HANDLE);
-				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, c.draw.numUboOffsets, c.draw.uboOffsets);
+				bindDescriptorSet(set, c.draw.numUboOffsets, c.draw.uboOffsets);
 				if (c.draw.vbuffer) {
 					const VkBuffer vbuffers[2] = { c.draw.vbuffer, c.draw.vbuffer1 };
 					const VkDeviceSize voffsets[2] = { c.draw.voffset, c.draw.voffset1 };
-					vkCmdBindVertexBuffers(cmd, 0, c.draw.vbuffer1 ? 2 : 1, vbuffers, voffsets);
+					bindVertexBuffers(c.draw.vbuffer1 ? 2 : 1, vbuffers, voffsets);
 				}
 				vkCmdDraw(cmd, c.draw.count, 1, c.draw.offset, 0);
 			}
@@ -1907,6 +1951,19 @@ void VulkanQueueRunner::ResizeReadbackBuffer(CachedReadback *readback, VkDeviceS
 	readback->isCoherent = (memoryType.propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
 }
 
+static ReadbackKey DelayedReadbackKey(const VKRFramebuffer *src, int x, int y, int width, int height, VkImageAspectFlags aspectMask, Draw::ReadbackMode mode) {
+	ReadbackKey key{};
+	if (mode != Draw::ReadbackMode::OLD_PIECE_OK) {
+		key.framebuf = src;
+		key.x = x;
+		key.y = y;
+	}
+	key.width = width;
+	key.height = height;
+	key.aspectMask = aspectMask;
+	return key;
+}
+
 void VulkanQueueRunner::PerformReadback(const VKRStep &step, VkCommandBuffer cmd, FrameData &frameData) {
 	VkImage image;
 	VkImageLayout copyLayout;
@@ -1945,14 +2002,9 @@ void VulkanQueueRunner::PerformReadback(const VKRStep &step, VkCommandBuffer cmd
 
 	CachedReadback *cached = nullptr;
 
-	if (step.readback.delayed) {
-		ReadbackKey key{};
-		key.framebuf = step.readback.src;
-		key.x = step.readback.srcRect.offset.x;
-		key.y = step.readback.srcRect.offset.y;
-		key.width = step.readback.srcRect.extent.width;
-		key.height = step.readback.srcRect.extent.height;
-		key.aspectMask = step.readback.aspectMask;
+	if (step.readback.mode != Draw::ReadbackMode::BLOCK) {
+		const VkRect2D &rect = step.readback.srcRect;
+		const ReadbackKey key = DelayedReadbackKey(step.readback.src, rect.offset.x, rect.offset.y, rect.extent.width, rect.extent.height, step.readback.aspectMask, step.readback.mode);
 
 		// See if there's already a buffer we can reuse
 		if (!frameData.readbacks_.Get(key, &cached)) {
@@ -2024,18 +2076,12 @@ void VulkanQueueRunner::PerformReadbackImage(const VKRStep &step, VkCommandBuffe
 	// Doing that will also act like a heavyweight barrier ensuring that device writes are visible on the host.
 }
 
-bool VulkanQueueRunner::CopyReadbackBuffer(FrameData &frameData, VKRFramebuffer *src, int x, int y, int width, int height, VkImageAspectFlags aspectMask, Draw::DataFormat srcFormat, Draw::DataFormat destFormat, int pixelStride, uint8_t *pixels) {
+bool VulkanQueueRunner::CopyReadbackBuffer(FrameData &frameData, VKRFramebuffer *src, Draw::ReadbackMode mode, int x, int y, int width, int height, VkImageAspectFlags aspectMask, Draw::DataFormat srcFormat, Draw::DataFormat destFormat, int pixelStride, uint8_t *pixels) {
 	CachedReadback *readback = &syncReadback_;
 
 	// Look up in readback cache.
-	if (src) {
-		ReadbackKey key{};
-		key.framebuf = src;
-		key.x = x;
-		key.y = y;
-		key.width = width;
-		key.height = height;
-		key.aspectMask = aspectMask;
+	if (mode != Draw::ReadbackMode::BLOCK) {
+		const ReadbackKey key = DelayedReadbackKey(src, x, y, width, height, aspectMask, mode);
 		CachedReadback *cached;
 		if (frameData.readbacks_.Get(key, &cached)) {
 			readback = cached;

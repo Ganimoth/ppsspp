@@ -806,7 +806,9 @@ static u32 sceKernelMemcpy(u32 dst, u32 src, u32 size) {
 	if (Memory::IsVRAMAddress(src) || Memory::IsVRAMAddress(dst)) {
 		skip = gpu->PerformMemoryCopy(dst, src, size);
 	}
-	gpu->NotifyVideoCopy(dst, src, size);
+	if (gpu.Unsynced()->HasVideos()) {
+		gpu->NotifyVideoCopy(dst, src, size);
+	}
 
 	// Technically should crash if these are invalid and size > 0...
 	// Checking just the two ends isn't enough: a range can start and end in valid memory with a gap in between.

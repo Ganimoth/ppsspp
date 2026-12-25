@@ -78,6 +78,21 @@ void IndexBufferProvokingLastToFirst(int prim, u16 *inds, int indsSize);
 // NOTE2: The output is ALWAYS an indexed triangle list, no matter the input primitive.
 SoftwareTransformAction RunSoftwareTransform(SoftwareTransformParams &params, int prim, u32 vertexType, const DecVtxFormat &decVtxFormat, int numDecodedVerts, int vertsSize, int vertexCount, u16 *&inds, int indsSize, SoftwareTransformResult *result);
 
+// The transform of RunSoftwareTransform for draws without lighting, texgen or anything else per vertex, with exactly
+// the same results. constColor is for vertices without a color. The formats have to pass CanTransformUnlit.
+struct UnlitTransformParams {
+	const float *world;  // 4x3
+	const float *view;  // 4x3
+	const float *proj;  // 4x4
+	float fogEnd;
+	float fogSlope;
+	float uScale;
+	float vScale;
+	u32 constColor;
+};
+bool CanTransformUnlit(const DecVtxFormat &fmt);
+void TransformUnlit(TransformedVertex *dest, const u8 *decoded, const DecVtxFormat &fmt, int count, const UnlitTransformParams &params);
+
 class DrawEngineCommon;
 
 // Slow. See description in the cpp file.

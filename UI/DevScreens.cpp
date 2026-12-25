@@ -662,7 +662,7 @@ const bool IsSameExceptForVertexFormat(const VulkanPipelineKey &a, const VulkanP
 
 void ShaderListScreen::AddPipelineAnalysis(UI::LinearLayout *tabContent) {
 #if !PPSSPP_PLATFORM(UWP)
-	GPU_Vulkan *vgpu = dynamic_cast<GPU_Vulkan *>(gpu);
+	GPU_Vulkan *vgpu = dynamic_cast<GPU_Vulkan *>((GPUCommon *)gpu);
 	// The software renderer can run on the Vulkan backend too.
 	if (!vgpu) {
 		return;

@@ -180,6 +180,8 @@ set(GPU_SOURCES
 	GPUCommon.cpp
 	GPUCommon.h
 	GPUCommonHW.cpp
+	GeThread.cpp
+	GeThread.h
 	GPUCommonHW.h
 	GPUState.cpp
 	GPUState.h

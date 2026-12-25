@@ -1165,6 +1165,20 @@ endif()
 add_subdirectory(GPU)
 add_subdirectory(Core)
 
+# Clang profile (from llvm-profdata) and LTO, for the emulator itself. Not for ext/: glslang fails to parse its own
+# built-ins when it's built with the profile (the ShaderGenerators test catches it).
+set(PPSSPP_PROFILE "" CACHE FILEPATH "Clang profile to optimize for, also enables ThinLTO")
+if(PPSSPP_PROFILE)
+	foreach(_target Common GPU Core)
+		target_compile_options(${_target} PRIVATE
+			$<$<COMPILE_LANGUAGE:CXX>:-flto=thin>
+			$<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-use=${PPSSPP_PROFILE}>
+			$<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-out-of-date>
+			$<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-unprofiled>)
+	endforeach()
+	add_link_options(-flto=thin)
+endif()
+
 if(ANDROID AND NOT LIBRETRO)
 	add_subdirectory(ext/oboe-build)
 	add_library(ppsspp_jni SHARED ${AndroidJniSource})
@@ -1429,6 +1443,7 @@ if(UNITTEST)
 		unittest/TestX64Emitter.cpp
 		unittest/TestBoundingBox.cpp
 		unittest/TestDepthRaster.cpp
+		unittest/TestSoftwareTransform.cpp
 		unittest/TestVertexJit.cpp
 		unittest/TestVertexJit.h
 		unittest/TestVFS.cpp

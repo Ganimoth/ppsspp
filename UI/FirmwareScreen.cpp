@@ -204,6 +204,25 @@ void FirmwareScreen::CreateSettingsViews(UI::ViewGroup *parent, bool inPopup) {
 			BrowseForUpdater();
 		});
 		install->SetEnabled(!gameRunning && !scanning);
+	} else {
+		// No native file picker (KMS/SDL builds): shared BIOS folders first,
+		// then the standard memstick update location. All use EBOOT.PBP.
+		Path updatePath;
+		for (const char *candidate : { "/roms/bios/EBOOT.PBP", "/roms2/bios/EBOOT.PBP" }) {
+			if (File::Exists(Path(candidate))) {
+				updatePath = Path(candidate);
+				break;
+			}
+		}
+		if (updatePath.empty())
+			updatePath = GetSysDirectory(DIRECTORY_GAME) / "UPDATE" / "EBOOT.PBP";
+		if (File::Exists(updatePath)) {
+			Choice *install = actions->Add(new Choice(iz->T("Install PSP firmware update"), ImageID("I_FOLDER_UPLOAD")));
+			install->OnClick.Add([this, updatePath](UI::EventParams &) {
+				screenManager()->push(new InstallUpdateScreen(updatePath, "PSP firmware update"));
+			});
+			install->SetEnabled(!gameRunning && !scanning);
+		}
 	}
 
 	if (info_.anythingInstalled) {

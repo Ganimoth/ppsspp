@@ -180,8 +180,8 @@ void __SasInit() {
 
 	sasMixEvent = CoreTiming::RegisterEvent("SasMix", sasMixFinish);
 
-	// Off by default. The mix is short, and the game soon waits for it, so it's usually faster on the emulation thread:
-	// phones tend to run this thread on a slow core.
+	// The mix is short, and the game soon waits for it, so on phones, that tend to run this thread on a slow core, it's
+	// usually faster on the emulation thread. With four equal cores that have some time left, it's better here.
 	if (g_Config.bSASMixingThread) {
 		sasThreadState = SasThreadState::READY;
 		g_sasThread = std::thread(__SasThread);
@@ -270,12 +270,19 @@ static u32 sceSasGetEndFlag(u32 core) {
 	return hleLogVerbose(Log::sceSas, endFlag);
 }
 
-static int delaySasResult(int result) {
+// Before the mix gets queued: that ends voices, and it may do so on the thread.
+static int estimateMix() {
+	__SasDrain();
+	return sas->EstimateMixUs();
+}
+
+static int delaySasResult(int result, int mixUs) {
 	// The mix runs on the Media Engine, after anything else it's busy with.
-	const int usec = MEScheduleJob(sas->EstimateMixUs());
+	const int usec = MEScheduleJob(mixUs);
 
 	// Nothing can wait in an interrupt handler (the wait would go to the idle thread it runs on.)
 	if (__IsInInterrupt()) {
+		__SasDrain();
 		return result;
 	}
 
@@ -300,9 +307,10 @@ static u32 _sceSasCore(u32 core, u32 outAddr) {
 		return hleLogError(Log::sceSas, SCE_KERNEL_ERROR_CAN_NOT_WAIT, "dispatch disabled");
 	}
 
+	const int mixUs = estimateMix();
 	__SasEnqueueMix(outAddr);
 
-	return hleLogVerbose(Log::sceSas, delaySasResult(0));
+	return hleLogVerbose(Log::sceSas, delaySasResult(0, mixUs));
 }
 
 // Another way of running the mixer, the inoutAddr should be both input and output
@@ -319,9 +327,10 @@ static u32 _sceSasCoreWithMix(u32 core, u32 inoutAddr, int leftVolume, int right
 		return hleLogError(Log::sceSas, SCE_KERNEL_ERROR_CAN_NOT_WAIT, "dispatch disabled");
 	}
 
+	const int mixUs = estimateMix();
 	__SasEnqueueMix(inoutAddr, inoutAddr, leftVolume, rightVolume);
 
-	return delaySasResult(hleLogVerbose(Log::sceSas, 0));
+	return delaySasResult(hleLogVerbose(Log::sceSas, 0), mixUs);
 }
 
 static u32 sceSasSetVoice(u32 core, int voiceNum, u32 vagAddr, int size, int loop) {

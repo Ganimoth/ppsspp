@@ -334,6 +334,7 @@
     <ClInclude Include="GPU.h" />
     <ClInclude Include="GPUCommon.h" />
     <ClInclude Include="GPUCommonHW.h" />
+    <ClInclude Include="GeThread.h" />
     <ClInclude Include="GPUDefinitions.h" />
     <ClInclude Include="GPUState.h" />
     <ClInclude Include="GPUStateSIMDUtil.h" />
@@ -463,6 +464,7 @@
     <ClCompile Include="GPU.cpp" />
     <ClCompile Include="GPUCommon.cpp" />
     <ClCompile Include="GPUCommonHW.cpp" />
+    <ClCompile Include="GeThread.cpp" />
     <ClCompile Include="GPUState.cpp" />
     <ClCompile Include="Math3D.cpp" />
     <ClCompile Include="Software\BinManager.cpp" />

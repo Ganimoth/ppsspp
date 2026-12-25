@@ -314,14 +314,14 @@ bool TestBoundingBoxFast() {
 	BoundingBoxRng rng;
 	VertexDecoderOptions opts{};
 	std::vector<u8> verts, inds;
-	int culled = 0, passed = 0, mismatches = 0;
+	int culled = 0, passed = 0, mismatches = 0, small = 0;
 
-	for (int trial = 0; trial < 30000; trial++) {
+	for (int trial = 0; trial < 60000; trial++) {
 		const u32 vtype = posFormats[rng.Int(3)] | idxFormats[rng.Int(4)] | (rng.Int(2) ? GE_VTYPE_TC_16BIT | GE_VTYPE_COL_8888 : 0);
 		VertexDecoder dec{};
 		dec.SetVertexType(GetVertTypeID(vtype, 0), opts, nullptr);
 		const bool indexed = (vtype & GE_VTYPE_IDX_MASK) != 0;
-		const int count = 1 + rng.Int(trial % 8 == 0 ? 300 : 13);
+		const int count = 1 + rng.Int(trial % 4 == 0 ? 300 : 13);
 		const int numVerts = indexed ? 1 + rng.Int(64) : count;
 		MakeBoundingBoxDraw(rng, dec, vtype, numVerts, count, verts, inds);
 
@@ -330,6 +330,17 @@ bool TestBoundingBoxFast() {
 		for (int i = 0; i < 16; i++)
 			matrix[i] = rng.Float(-1.5f, 1.5f);
 		matrix[15] = rng.Float(-0.5f, 3.0f);
+
+		// Half of the large draws are a small thing somewhere around the edges of the screen, like most of a game's.
+		if (count >= 16 && rng.Int(2)) {
+			const float scale = rng.Float(0.0f, 0.5f);
+			for (int i = 0; i < 12; i++)
+				matrix[i] *= scale;
+			matrix[15] = rng.Float(0.2f, 3.0f);
+			for (int i = 12; i < 15; i++)
+				matrix[i] = rng.Float(-1.3f, 1.3f) * matrix[15];
+			small++;
+		}
 
 		gstate.viewportzscale = (GE_CMD_VIEWPORTZSCALE << 24) | ToFloat24(rng.Float(-40000.0f, 40000.0f));
 		gstate.viewportzcenter = (GE_CMD_VIEWPORTZCENTER << 24) | ToFloat24(rng.Float(0.0f, 65535.0f));
@@ -346,7 +357,7 @@ bool TestBoundingBoxFast() {
 		}
 		(refResult ? passed : culled)++;
 	}
-	printf("%d draws culled, %d passed\n", culled, passed);
+	printf("%d draws culled, %d passed, %d small\n", culled, passed, small);
 	EXPECT_EQ_INT(mismatches, 0);
 	// Both outcomes need plenty of cases for the comparison to mean anything.
 	EXPECT_TRUE(culled > 3000 && passed > 3000);

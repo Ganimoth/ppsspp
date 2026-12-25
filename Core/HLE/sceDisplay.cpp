@@ -223,7 +223,15 @@ static u64 nextFlipCycles = 0;
 static u64 lastVblankTicks = 0;
 // When the GE was done with the last frame, paced or not. 0 when there's none yet.
 static u64 pacedFrameDoneTicks = 0;
-static bool flippedSincePacedFrame = false;
+static u32 paceFlips = 0;
+// Since the game last called sceDisplaySetFramebuf.
+static int vblanksSinceSetFramebuf = 0;
+static constexpr int NO_FLIPS_VBLANKS = 30;
+// The flip of a vblank that came while the GE thread was busy (GeThread.h).
+static bool flipDeferred = false;
+static bool deferredFramebufSet = false;
+static FrameBufferState deferredFramebuf;
+static u32 pacedFrameFlips = 0;
 // Times the game switched to a different framebuffer: its real frame rate, for headless's
 // --frame-stats. Setting the same buffer again (some games do it every vblank) doesn't count.
 static u32 lastSetTopaddr = 0;
@@ -331,8 +339,10 @@ void __DisplayInit() {
 	nextFlipCycles = 0;
 	lastVblankTicks = 0;
 	pacedFrameDoneTicks = 0;
-	flippedSincePacedFrame = false;
+	pacedFrameFlips = paceFlips;
+	vblanksSinceSetFramebuf = 0;
 	wasPaused = false;
+	flipDeferred = false;
 
 	enterVblankEvent = CoreTiming::RegisterEvent("EnterVBlank", &hleEnterVblank);
 	leaveVblankEvent = CoreTiming::RegisterEvent("LeaveVBlank", &hleLeaveVblank);
@@ -475,7 +485,7 @@ void __DisplayDoState(PointerWrap &p) {
 		lastFlipsTooFrequent = 0;
 		lastVblankTicks = 0;
 		pacedFrameDoneTicks = 0;
-		flippedSincePacedFrame = false;
+		pacedFrameFlips = paceFlips;
 	}
 
 	gpu->DoState(p);
@@ -828,8 +838,26 @@ void hleEnterVblank(u64 userdata, int cyclesLate) {
 	g_controlMapper.UpdateAutoMovements(CoreTiming::GetGlobalTimeUs() / 1000000.0);
 
 	numVBlanksSinceFlip++;
+	vblanksSinceSetFramebuf++;
 
 	// TODO: Should this be done here or in hleLeaveVblank?
+	if (GeThreadBusy() && (framebufIsLatched || !flippedThisFrame)) {
+		if (!flipDeferred) {
+			// The flip has to come after what's already being drawn. Do it once that's done, and let the
+			// CPU get on with the next frame.
+			flipDeferred = true;
+			deferredFramebufSet = framebufIsLatched;
+			if (framebufIsLatched) {
+				framebuf = latchedFramebuf;
+				framebufIsLatched = false;
+				deferredFramebuf = framebuf;
+			}
+			flippedThisFrame = true;
+			return;
+		}
+		// Not another one, that's too far ahead. This does the deferred flip too.
+		GeThreadSync();
+	}
 	if (framebufIsLatched) {
 		DEBUG_LOG(Log::sceDisplay, "Setting latched framebuffer %08x (prev: %08x)", latchedFramebuf.topaddr, framebuf.topaddr);
 		framebuf = latchedFramebuf;
@@ -840,6 +868,20 @@ void hleEnterVblank(u64 userdata, int cyclesLate) {
 		// Gotta flip even if sceDisplaySetFramebuf was not called.
 		__DisplayFlip(cyclesLate);
 	}
+}
+
+void __DisplayFinishDeferredFlip() {
+	if (!flipDeferred) {
+		return;
+	}
+	flipDeferred = false;
+	if (deferredFramebufSet) {
+		gpu->SetDisplayFramebuffer(deferredFramebuf.topaddr, deferredFramebuf.stride, deferredFramebuf.fmt);
+	}
+	// This belongs to an earlier vblank.
+	const bool flipped = flippedThisFrame;
+	__DisplayFlip(0);
+	flippedThisFrame = flipped;
 }
 
 static void NotifyUserIfSlow() {
@@ -1030,7 +1072,7 @@ void __DisplayFlip(int cyclesLate) {
 }
 
 void hleAfterFlip(u64 userdata, int cyclesLate) {
-	gpu->PSPFrame();
+	gpu.Unsynced()->QueuePSPFrame();
 
 	PPGeNotifyFrame();
 
@@ -1205,6 +1247,21 @@ void __DisplaySetFramebuf(u32 topaddr, int linesize, int pixelFormat, int sync) 
 	}
 }
 
+// Whether to hold back the game's flips to get to 30 fps. That's better than a slow GE for games that don't
+// have to be tricked, as it halves the work of the CPU too. And some of them (God of War) don't mind the GE being
+// late, they just keep enqueuing 60 frames a second.
+static bool LimitFlipsTo30() {
+	const CompatFlags &flags = PSP_CoreParameter().compat.flags();
+	if (flags.LimitFrameRateTo30) {
+		return false;
+	}
+	switch ((FrameRateLimit30)g_Config.iLimitFrameRateTo30) {
+	case FrameRateLimit30::ALWAYS: return true;
+	case FrameRateLimit30::OFF: return false;
+	default: return flags.LimitFlipsTo30;
+	}
+}
+
 // Some games (GTA) never call this during gameplay, so bad place to put a framerate counter.
 int sceDisplaySetFramebuf(MIPSState *mips, u32 topaddr, int linesize, int pixelformat, int sync) {
 	if (sync != PSP_DISPLAY_SETBUF_IMMEDIATE && sync != PSP_DISPLAY_SETBUF_NEXTFRAME) {
@@ -1232,11 +1289,12 @@ int sceDisplaySetFramebuf(MIPSState *mips, u32 topaddr, int linesize, int pixelf
 	hleEatCycles(290);
 
 	s64 delayCycles = 0;
+	const bool limitTo30 = LimitFlipsTo30();
 	// Don't count transitions between display off and display on.
 	if (topaddr != 0 &&
 		(topaddr != framebuf.topaddr || PSP_CoreParameter().compat.flags().SplitFramebufferMargin) &&
 		framebuf.topaddr != 0 &&
-		PSP_CoreParameter().compat.flags().ForceMax60FPS) {
+		(limitTo30 || PSP_CoreParameter().compat.flags().ForceMax60FPS)) {
 		// sceDisplaySetFramebuf() isn't supposed to delay threads at all.  This is a hack.
 		// So let's only delay when it's more than 1ms.
 		const s64 FLIP_DELAY_CYCLES_MIN = usToCycles(1000);
@@ -1260,15 +1318,22 @@ int sceDisplaySetFramebuf(MIPSState *mips, u32 topaddr, int linesize, int pixelf
 		}
 
 		// 1001 to account for NTSC timing (59.94 fps.)
-		u64 expected = msToCycles(1001) / framerate - LEEWAY_CYCLES_PER_FLIP;
+		u64 expected = msToCycles(1001) / (limitTo30 ? framerate / 2 : framerate) - LEEWAY_CYCLES_PER_FLIP;
 		lastFlipCycles = now;
-		nextFlipCycles = std::max(lastFlipCycles, nextFlipCycles) + expected;
+		if (limitTo30 && delayCycles == 0) {
+			// The flips that only got counted came at twice the rate. Holding those back all at once
+			// would stop the game for half a second.
+			nextFlipCycles = lastFlipCycles + expected;
+		} else {
+			nextFlipCycles = std::max(lastFlipCycles, nextFlipCycles) + expected;
+		}
 	}
 
 	__DisplaySetFramebuf(topaddr, linesize, pixelformat, sync);
 
 	if (topaddr != 0) {
-		flippedSincePacedFrame = true;
+		paceFlips++;
+		vblanksSinceSetFramebuf = 0;
 		if (topaddr != lastSetTopaddr) {
 			framebufChanges++;
 			lastSetTopaddr = topaddr;
@@ -1291,7 +1356,7 @@ int sceDisplaySetFramebuf(MIPSState *mips, u32 topaddr, int linesize, int pixelf
 }
 
 // The start of the vblank that ticks falls in (it can be in the future, for a list the GE isn't done with).
-static s64 VblankAtOrBefore(u64 ticks, s64 frameCycles) {
+static s64 VblankAtOrBefore(u64 lastVblankTicks, u64 ticks, s64 frameCycles) {
 	s64 offset = (s64)(ticks - lastVblankTicks);
 	s64 frames = offset >= 0 ? offset / frameCycles : -((-offset + frameCycles - 1) / frameCycles);
 	return (s64)lastVblankTicks + frames * frameCycles;
@@ -1301,9 +1366,10 @@ int __DisplayGetFramebufChanges() {
 	return framebufChanges;
 }
 
-bool __DisplayLimitTo30FPS() {
+static bool LimitTo30WithSlowGe() {
 	switch ((FrameRateLimit30)g_Config.iLimitFrameRateTo30) {
-	case FrameRateLimit30::ALWAYS: return true;
+	// If the game flips, that's what gets limited.
+	case FrameRateLimit30::ALWAYS: return !LimitFlipsTo30() || vblanksSinceSetFramebuf >= NO_FLIPS_VBLANKS;
 	case FrameRateLimit30::OFF: return false;
 	default:
 	{
@@ -1313,27 +1379,50 @@ bool __DisplayLimitTo30FPS() {
 	}
 }
 
-u64 __DisplayPaceFrameEnd(u64 listStartTicks, u64 doneTicks) {
-	if (lastVblankTicks == 0) {
-		return doneTicks;
+DisplayPaceInfo __DisplayGetPaceInfo() {
+	return { lastVblankTicks, paceFlips, LimitTo30WithSlowGe() };
+}
+
+// When the list that starts at listStartTicks can be done at the earliest, or 0 if it's not the first of a frame.
+static u64 PacedFrameEndTicks(u64 listStartTicks, const DisplayPaceInfo &info) {
+	if (info.lastVblankTicks == 0 || pacedFrameDoneTicks == 0) {
+		return 0;
 	}
 	const s64 frameCycles = msToCycles(frameMs);
+	const s64 doneVblankTicks = VblankAtOrBefore(info.lastVblankTicks, pacedFrameDoneTicks, frameCycles);
 	// The first list after a flip starts a new frame. Some games (Midnight Club) never flip during
 	// gameplay, and enqueue each frame's list from the vblank interrupt instead, so a list that starts
 	// after a vblank does too. Other lists are part of the frame before.
-	if (pacedFrameDoneTicks != 0 && !flippedSincePacedFrame && (s64)listStartTicks < VblankAtOrBefore(pacedFrameDoneTicks, frameCycles) + frameCycles) {
+	if (info.flips == pacedFrameFlips && (s64)listStartTicks < doneVblankTicks + frameCycles) {
+		return 0;
+	}
+	if (PSP_CoreParameter().compat.flags().PaceToBeforeVblank) {
+		return VblankAtOrBefore(info.lastVblankTicks, listStartTicks, frameCycles) + 2 * frameCycles - msToCycles(PACE_MARGIN_MS);
+	}
+	// Just after the vblank two on from the one the previous frame was done in. Whether the game flips
+	// as soon as it's done or waits for a vblank, latched or not, the flip lands every other vblank.
+	return doneVblankTicks + 2 * frameCycles + msToCycles(PACE_MARGIN_MS);
+}
+
+u64 __DisplayPaceFrameEnd(u64 listStartTicks, u64 doneTicks, const DisplayPaceInfo &info) {
+	if (info.lastVblankTicks == 0) {
 		return doneTicks;
 	}
 	u64 endTicks = doneTicks;
 	if (pacedFrameDoneTicks != 0) {
-		// Just after the vblank two on from the one the previous frame was done in. Whether the game flips
-		// as soon as it's done or waits for a vblank, latched or not, the flip lands every other vblank.
-		const s64 paceTicks = VblankAtOrBefore(pacedFrameDoneTicks, frameCycles) + 2 * frameCycles + msToCycles(PACE_MARGIN_MS);
-		endTicks = std::max(endTicks, (u64)paceTicks);
+		const u64 paceTicks = PacedFrameEndTicks(listStartTicks, info);
+		if (paceTicks == 0) {
+			return doneTicks;
+		}
+		endTicks = std::max(endTicks, paceTicks);
 	}
 	pacedFrameDoneTicks = endTicks;
-	flippedSincePacedFrame = false;
+	pacedFrameFlips = info.flips;
 	return endTicks;
+}
+
+u64 __DisplayGetPacedFrameEnd(u64 listStartTicks, const DisplayPaceInfo &info) {
+	return info.limitTo30 ? PacedFrameEndTicks(listStartTicks, info) : 0;
 }
 
 bool __DisplayGetFramebuf(PSPPointer<u8> *topaddr, u32 *linesize, GEBufferFormat *pixelFormat, int latchedMode) {

@@ -56,15 +56,25 @@ void Arm64JitBackend::CompIR_Exit(IRInst inst) {
 		MovToPC(SCRATCH1);
 		{
 			// Out of the downcount, or no block yet: the dispatcher, with the PC stored.
-			FixupBranch inTime = TBZ(DOWNCOUNTREG, 31);
-			B(hooks_.dispatcher);
-			SetJumpTarget(inTime);
+			// TBNZ reaches 32 KB.
+			const bool coldInReach = coldPtr_ && GetCodePointer() - coldDispatcher_ < 0x7FF0;
+			if (coldInReach) {
+				TBNZ(DOWNCOUNTREG, 31, coldDispatcher_);
+			} else {
+				FixupBranch inTime = TBZ(DOWNCOUNTREG, 31);
+				B(hooks_.dispatcher);
+				SetJumpTarget(inTime);
+			}
 			ANDI2R(SCRATCH1, SCRATCH1, Memory::BLOCK_SHADOW_ENTRY_MASK);
 			MOVP2R(SCRATCH2_64, mips_->space->blockShadow);
 			LDR(SCRATCH1, SCRATCH2_64, SCRATCH1_64);
-			FixupBranch found = CBNZ(SCRATCH1);
-			B(dispatcherNoCheck_);
-			SetJumpTarget(found);
+			if (coldInReach) {
+				CBZ(SCRATCH1, coldDispatcher_);
+			} else {
+				FixupBranch found = CBNZ(SCRATCH1);
+				B(dispatcherNoCheck_);
+				SetJumpTarget(found);
+			}
 			ADD(SCRATCH1_64, JITBASEREG, SCRATCH1_64);
 			BR(SCRATCH1_64);
 		}

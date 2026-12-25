@@ -294,6 +294,7 @@ enum class Event {
 enum class ReadbackMode {
 	BLOCK,
 	OLD_DATA_OK,  // Lets the backend return old results that won't need any waiting to get.
+	OLD_PIECE_OK,  // Like OLD_DATA_OK, but it may be a piece of the same size from another place or color buffer.
 };
 
 constexpr uint32_t MAX_TEXTURE_SLOTS = 3;

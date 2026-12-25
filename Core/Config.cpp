@@ -590,7 +590,7 @@ static constexpr ConfigSetting cpuSettings[] = {
 	ConfigSetting("CPUCore", SETTING(g_Config, iCpuCore), &DefaultCpuCore, CfgFlag::PER_GAME | CfgFlag::REPORT)
 		.Label(I18NCat::SYSTEM, "CPU Core").Choices(cPUCoreNames),
 	// Was SeparateSASThread, which defaulted to on. Renamed so that the new default also applies to old configs.
-	ConfigSetting("SASMixingThread", SETTING(g_Config, bSASMixingThread), false, CfgFlag::PER_GAME | CfgFlag::REPORT)
+	ConfigSetting("SASMixingThread", SETTING(g_Config, bSASMixingThread), true, CfgFlag::PER_GAME | CfgFlag::REPORT)
 		.Label(I18NCat::DEVELOPER, "Mix SAS audio on a separate thread"),
 	ConfigSetting("IOTimingMethod", SETTING(g_Config, iIOTimingMethod), IOTIMING_FAST, CfgFlag::PER_GAME | CfgFlag::REPORT)
 		.Label(I18NCat::SYSTEM, "I/O timing method").Choices(iOTimingMethodNames),
@@ -608,7 +608,8 @@ static constexpr ConfigSetting cpuSettings[] = {
 };
 
 static int DefaultInternalResolution() {
-	// Auto on Windows and Linux, 2x on large screens and iOS, 1x elsewhere.
+	// 2x on large Android screens and iOS, 1x elsewhere. Auto rounds up, so that's 2x for a 640x480 screen, which is
+	// too much for the GPUs that tend to come with those.
 #if PPSSPP_PLATFORM(ANDROID)
 	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_VR) {
 		return 4;
@@ -620,7 +621,7 @@ static int DefaultInternalResolution() {
 #elif PPSSPP_PLATFORM(IOS)
 	return 2;
 #else
-	return 0;
+	return 1;
 #endif
 }
 
@@ -985,6 +986,7 @@ static constexpr ConfigSetting graphicsSettings[] = {
 		.Label(I18NCat::GRAPHICS, "Framerate mode").Choices(androidFramerateModeNames),
 	ConfigSetting("VendorBugChecksEnabled", SETTING(g_Config, bVendorBugChecksEnabled), true, CfgFlag::DONT_SAVE)
 		.Label(I18NCat::DEVELOPER, "Enable driver bug workarounds"),
+	ConfigSetting("GeThread", SETTING(g_Config, bGeThread), true, CfgFlag::PER_GAME),
 	ConfigSetting("SkipBufferEffects", SETTING(g_Config, bSkipBufferEffects), false, CfgFlag::PER_GAME | CfgFlag::REPORT)
 		.Label(I18NCat::GRAPHICS, "Skip Buffer Effects").OnChanged(&OnSkipBufferEffectsChanged),
 	ConfigSetting("DepthRasterMode", SETTING(g_Config, iDepthRasterMode), &DefaultDepthRaster, CfgFlag::PER_GAME | CfgFlag::REPORT)
@@ -2253,11 +2255,6 @@ void Config::PostLoadCleanup() {
 		bSkipBufferEffects = false;
 	}
 
-	// Automatically silence secondary instances. Could be an option I guess, but meh.
-	if (PPSSPP_ID > 1) {
-		NOTICE_LOG(Log::Audio, "Secondary instance %d - silencing audio", (int)PPSSPP_ID);
-		iGameVolume = 0;
-	}
 
 	// Automatically switch away from deprecated setting value.
 	if (iTexScalingLevel <= 0) {

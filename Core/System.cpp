@@ -1161,7 +1161,10 @@ void PSP_RunLoopWhileState() {
 
 void PSP_RunLoopFor(int cycles) {
 	__DisplayStartHostFrame();
+	GeThreadEnterRunLoop();
 	Core_RunLoopUntil(CoreTiming::GetTicks(currentMIPS) + cycles);
+	// What follows draws the UI and presents, using the same draw context.
+	GeThreadLeaveRunLoop();
 }
 
 const char *DumpFileTypeToString(DumpFileType type) {

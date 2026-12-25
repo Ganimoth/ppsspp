@@ -51,7 +51,9 @@ static int __DmacMemcpy(MIPSState *mips, u32 dst, u32 src, u32 size) {
 		// We let the GPU deal with invalid range.
 		skip = gpu->PerformMemoryCopy(dst, src, size);
 	}
-	gpu->NotifyVideoCopy(dst, src, size);
+	if (gpu.Unsynced()->HasVideos()) {
+		gpu->NotifyVideoCopy(dst, src, size);
+	}
 	if (!skip && size != 0) {
 		if (Memory::IsValidRange(dst, size) && Memory::IsValidRange(src, size)) {
 			// Into VRAM's depth mirrors as the CPU writes there (pspautotests video/mpeg/cscmirror).

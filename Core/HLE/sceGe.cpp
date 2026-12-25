@@ -63,18 +63,24 @@ static int geInterruptEvent;
 static int geCycleEvent;
 
 // Runs the display list queue from inside a syscall. With the GE debugger active, the syscall is split
-// over the GE, so the core loop can stop in a list.
-static void ProcessDLQueueFromSyscall() {
+// over the GE, so the core loop can stop in a list. For lazy, see GeThread::Push().
+static void ProcessDLQueueFromSyscall(bool lazy = false) {
 	if (gpu->ShouldSplitOverGe()) {
 		hleSplitSyscallOverGe();
 		return;
 	}
-	if (gpu->ProcessDLQueue() == DLResult::DebugBreak) {
+	if (gpu->StartDLQueue(lazy) == DLResult::DebugBreak) {
 		// A GE break was asked for (from the debugger's own thread) after the check above. Split now:
 		// Core_SwitchToGe() sees the list stopped and enters stepping.
 		hleSplitSyscallOverGe();
 	}
 }
+
+// Whether the callbacks of this game wake up threads. For the GE thread: then an idle CPU may be waiting for it.
+static bool geCallbackRunning;
+static bool geCallbackWokeThread;
+static int geCallbacksSinceWake;
+static constexpr int GE_CALLBACK_WAKE_MEMORY = 200;
 
 class GeIntrHandler : public IntrHandler {
 public:
@@ -148,6 +154,8 @@ public:
 				gpu->WaitForSubmittedDepth();
 			}
 			DEBUG_LOG(Log::CPU, "Entering GE interrupt handler %08x", handler->handlerAddress);
+			geCallbackRunning = true;
+			geCallbackWokeThread = false;
 			currentMIPS->pc = handler->handlerAddress;
 			u32 data = dl->subIntrToken;
 			currentMIPS->r[MIPS_REG_A0] = data & 0xFFFF;
@@ -165,6 +173,8 @@ public:
 			}
 		}
 
+		// No callback, so nothing for it to wake.
+		geCallbacksSinceWake++;
 		ge_pending_cb.pop_front();
 		gpu->InterruptEnd(intrdata.listid);
 		// Seen in GoW.
@@ -179,13 +189,15 @@ public:
 		}
 		// There's no syscall to split over the GE here, so if the GE debugger stops the list, the core
 		// loop takes it from there.
-		if (gpu->ProcessDLQueue() == DLResult::DebugBreak) {
+		if (gpu->StartDLQueue() == DLResult::DebugBreak) {
 			Core_EnterGeSteppingOutsideSyscall();
 		}
 		return false;
 	}
 
 	void handleResult(PendingInterrupt& pend) override {
+		geCallbackRunning = false;
+		geCallbacksSinceWake = geCallbackWokeThread ? 0 : geCallbacksSinceWake + 1;
 		// Only from a broken savestate: the interrupt was running, but nothing is pending.
 		if (ge_pending_cb.empty()) {
 			ERROR_LOG(Log::sceGe, "GE interrupt finished with nothing pending");
@@ -266,6 +278,10 @@ void __GeInit() {
 
 	listWaitingThreads.clear();
 	drawWaitingThreads.clear();
+
+	geCallbackRunning = false;
+	// Until we know better.
+	geCallbacksSinceWake = 0;
 }
 
 struct GeInterruptData_v1 {
@@ -317,6 +333,22 @@ void __GeDoState(PointerWrap &p) {
 	// Everything else is done in sceDisplay.
 }
 
+void __GeNotifyThreadWoken() {
+	geCallbackWokeThread = geCallbackWokeThread || geCallbackRunning;
+}
+
+bool __GeMayWakeThreads() {
+	if (geCallbacksSinceWake < GE_CALLBACK_WAKE_MEMORY || !drawWaitingThreads.empty()) {
+		return true;
+	}
+	for (const auto &iter : listWaitingThreads) {
+		if (!iter.second.empty()) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void __GeShutdown() {
 }
 
@@ -347,17 +379,16 @@ void __GeCancelRaisedInterrupts(bool interruptRunning) {
 	}
 }
 
-bool __GeTriggerInterrupt(int listid, u32 pc, u64 atTicks) {
+void __GeTriggerInterrupt(int listid, u32 pc, u32 cmd, u64 atTicks) {
 	GeInterruptData intrdata;
 	intrdata.listid = listid;
 	intrdata.pc = pc;
-	intrdata.cmd = Memory::ReadUnchecked_U32(pc - 4) >> 24;
+	intrdata.cmd = cmd;
 
 	ge_pending_cb.push_back(intrdata);
 
 	u64 userdata = (u64)listid << 32 | (u64) pc;
 	CoreTiming::ScheduleEvent(atTicks - CoreTiming::GetTicks(currentMIPS), geInterruptEvent, userdata);
-	return true;
 }
 
 void __GeWaitCurrentThread(GPUSyncType type, SceUID waitId, const char *reason) {
@@ -382,6 +413,7 @@ static bool __GeTriggerWait(WaitType waitType, SceUID waitId, WaitingThreadList 
 	for (int threadID : waitingThreads)
 		wokeThreads |= HLEKernel::ResumeFromWait(threadID, waitType, waitId, 0);
 	waitingThreads.clear();
+	GeThreadSync();
 	gstate_c.textureSyncTimeDomain++;
 	gpuStats.perFrame.numGEInterrupts++;
 	return wokeThreads;
@@ -477,10 +509,13 @@ static int sceGeListUpdateStallAddr(u32 displayListID, u32 stallAddress) {
 	hleCoreTimingForceCheck();
 
 	DEBUG_LOG(Log::sceGe, "sceGeListUpdateStallAddr(dlid=%i, stalladdr=%08x)", displayListID, stallAddress);
+	if (gpu.Unsynced()->QueueUpdateStall(LIST_ID_MAGIC ^ displayListID, stallAddress)) {
+		return hleNoLog(0);
+	}
 	bool runList;
 	int retval = gpu->UpdateStall(LIST_ID_MAGIC ^ displayListID, stallAddress, &runList);
 	if (runList) {
-		ProcessDLQueueFromSyscall();
+		ProcessDLQueueFromSyscall(true);
 	}
 	return hleNoLog(retval);
 }
@@ -488,6 +523,7 @@ static int sceGeListUpdateStallAddr(u32 displayListID, u32 stallAddress) {
 // 0 : wait for completion. 1:check and return
 int sceGeListSync(u32 displayListID, u32 mode) {
 	hleEatCycles(220);  // Fudged without measuring, copying sceGeContinue.
+	GeThreadSync();
 	gstate_c.textureSyncTimeDomain++;
 	return hleLogDebug(Log::sceGe, gpu->ListSync(LIST_ID_MAGIC ^ displayListID, mode));
 }
@@ -498,6 +534,12 @@ static u32 sceGeDrawSync(u32 mode) {
 		hleEatCycles(500000); //HACK(?) : Potential fix for Crash Tag Team Racing and a few Gundam games
 	else if (!PSP_CoreParameter().compat.flags().DrawSyncInstant)
 		hleEatCycles(1240);
+	if (mode == 0 && GeThreadKnownToTakeLonger() && __KernelIsDispatchEnabled() && !__IsInInterrupt() && !PSP_CoreParameter().compat.flags().ColorPickingDrawSyncReadback) {
+		// No need to know for how long yet.
+		__GeWaitCurrentThread(GPU_SYNC_DRAW, 1, "GeDrawSync");
+		return hleLogDebug(Log::sceGe, 0);
+	}
+	GeThreadSync();
 	gstate_c.textureSyncTimeDomain++;
 	u32 result = gpu->DrawSync(mode);
 	if (mode == 0 && PSP_CoreParameter().compat.flags().ColorPickingDrawSyncReadback) {
@@ -646,6 +688,7 @@ static int sceGeGetMtx(int type, u32 matrixPtr) {
 }
 
 static u32 sceGeGetCmd(int cmd) {
+	GeThreadSync();
 	if (cmd >= 0 && cmd < (int)ARRAY_SIZE(gstate.cmdmem)) {
 		// Does not mask away the high bits.  But matrix regs don't read back.
 		u32 val = gstate.cmdmem[cmd];

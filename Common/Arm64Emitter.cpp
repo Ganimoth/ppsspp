@@ -3393,6 +3393,26 @@ void ARM64FloatEmitter::UMULL2(u8 src_size, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg R
 {
 	Write32(EncodeUMULLByElement(true, src_size, Rd, Rn, Rm, index));
 }
+void ARM64FloatEmitter::MUL(u8 size, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
+{
+	_assert_msg_(size < 64, "MUL: no 64-bit lanes");
+	EmitThreeSame(0, EncodeSize(size), 0x13, Rd, Rn, Rm);
+}
+void ARM64FloatEmitter::MLA(u8 size, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm)
+{
+	_assert_msg_(size < 64, "MLA: no 64-bit lanes");
+	EmitThreeSame(0, EncodeSize(size), 0x12, Rd, Rn, Rm);
+}
+void ARM64FloatEmitter::MUL(u8 size, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, u8 index)
+{
+	_assert_msg_(size == 32 && index < 4, "MUL by element: only 32-bit lanes for now");
+	EmitVectorxElement(0, 2, index & 1, 0x8, (index >> 1) & 1, Rd, Rn, Rm);
+}
+void ARM64FloatEmitter::SQDMULH(u8 size, ARM64Reg Rd, ARM64Reg Rn, ARM64Reg Rm, u8 index)
+{
+	_assert_msg_(size == 32 && index < 4, "SQDMULH by element: only 32-bit lanes for now");
+	EmitVectorxElement(0, 2, index & 1, 0xC, (index >> 1) & 1, Rd, Rn, Rm);
+}
 void ARM64FloatEmitter::ADDV(u8 size, ARM64Reg Rd, ARM64Reg Rn)
 {
 	_assert_msg_(size < 64 && (size < 32 || IsQuad(Rn)), "%s: bad size", __FUNCTION__);

@@ -32,10 +32,11 @@
 #include "Core/CoreTiming.h"
 #include "Core/Core.h"
 #include "Core/Instance.h"
-#include "Core/HLE/sceKernelThread.h"
 #include "Core/HLE/__sceAudio.h"
 #include "Core/MIPS/MIPS.h"
 #include "Core/MIPS/MeCore.h"
+#include "GPU/GPU.h"
+#include "Core/HLE/sceKernelThread.h"
 
 static const int initialHz = 222000000;
 int CPU_HZ = 222000000;
@@ -483,6 +484,9 @@ void ForceCheck(MIPSState *mips) {
 
 void Advance(MIPSState *mips) {
 	PROFILE_THIS_SCOPE("advance");
+	if (g_geThreadActive.load(std::memory_order_relaxed)) {
+		GeThreadPoll();
+	}
 	int cyclesExecuted = slicelength - mips->downcount;
 	RunOtherCPUs(cyclesExecuted);
 	globalTimer += cyclesExecuted;
@@ -555,6 +559,9 @@ void LogPendingEvents() {
 }
 
 void Idle(MIPSState *mips, int maxIdle) {
+	if (g_geThreadActive.load(std::memory_order_relaxed)) {
+		GeThreadBeforeIdle();
+	}
 	int cyclesDown = mips->downcount;
 	if (maxIdle != 0 && cyclesDown > maxIdle)
 		cyclesDown = maxIdle;

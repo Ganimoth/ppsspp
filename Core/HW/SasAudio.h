@@ -336,6 +336,7 @@ public:
 private:
 	SasReverb reverb_;
 	int grainSize = 0;
+	int16_t *voiceSamples_ = nullptr;  // One voice after its envelope, grainSize long.
 	int16_t mixTemp_[PSP_SAS_MAX_GRAIN * 4 + 2 + 16];  // some extra margin for very high pitches.
 };
 

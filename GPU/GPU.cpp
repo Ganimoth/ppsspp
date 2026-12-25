@@ -19,6 +19,7 @@
 
 #include "Common/TimeUtil.h"
 #include "Common/GPU/GraphicsContext.h"
+#include "Core/Config.h"
 #include "Core/Core.h"
 #include "Core/System.h"
 
@@ -42,7 +43,7 @@
 #endif
 
 GPUStatistics gpuStats;
-GPUCommon *gpu;
+GPUPointer gpu;
 
 #ifdef USE_CRT_DBG
 #undef new
@@ -95,6 +96,11 @@ bool GPU_Init(GPUCore gpuCore, GraphicsContext *ctx, Draw::DrawContext *draw) {
 
 	gpu = createdGPU;
 
+	// The others either have thread affinities (OpenGL) or threads of their own.
+	if (gpuCore == GPUCORE_VULKAN && createdGPU && g_Config.bGeThread) {
+		createdGPU->StartGeThread();
+	}
+
 	return gpu != nullptr;
 }
 
@@ -104,7 +110,10 @@ bool GPU_Init(GPUCore gpuCore, GraphicsContext *ctx, Draw::DrawContext *draw) {
 
 void GPU_Shutdown() {
 	GPUStepping::Reset();
-	delete gpu;
+	if (gpu) {
+		gpu->StopGeThread();
+	}
+	delete gpu.Unsynced();
 	gpu = nullptr;
 }
 

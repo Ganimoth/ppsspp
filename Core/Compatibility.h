@@ -120,6 +120,8 @@ struct CompatFlags {
 	bool UseFFMPEGFindStreamInfo;
 	bool SoftwareRasterDepth;
 	bool DepthRasterNoCallbackWait;
+	bool LimitFlipsTo30;
+	bool PaceToBeforeVblank;
 	bool DisableHLESceFont;
 	bool ForceHLEPsmf;
 	bool SaveStatesNotRecommended;
@@ -144,6 +146,7 @@ struct CompatFlags {
 	bool DepthCLUTIntoHalves;
 	bool AccurateSplines;
 	bool ReadbackShadow;
+	bool ReadbackShadowDelayed;
 	bool ColorPickingDrawSyncReadback;
 	bool SeparateLogicOpDraws;
 	bool SnapHalfPixelSprites;

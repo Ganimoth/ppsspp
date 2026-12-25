@@ -131,6 +131,7 @@ void GPUCommon::Reinitialize() {
 	busyTicks = 0;
 	interruptsEnabled_ = true;
 	videos_.clear();
+	hasVideos_ = false;
 
 	if (textureCache_)
 		textureCache_->Clear(true);
@@ -323,6 +324,7 @@ void GPUCommon::NoteVideoRange(u32 addr, u32 size, u32 rowBytes) {
 		}
 	}
 	videos_.push_back({ addr, size, gpuStats.totals.numFlips, rowBytes });
+	hasVideos_ = true;
 }
 
 // So the list doesn't grow unboundedly, and a buffer reused for something else once the movie is
@@ -335,6 +337,7 @@ void GPUCommon::DecimateVideos() {
 			++iter;
 		}
 	}
+	hasVideos_ = !videos_.empty();
 }
 
 void GPUCommon::PopDLQueue() {
@@ -967,8 +970,13 @@ inline void GPUCommon::UpdateState(GPURunState state) {
 
 // This is now called when coreState == CORE_RUNNING_GE, in addition to from the various sceGe commands.
 DLResult GPUCommon::ProcessDLQueue() {
+	return ProcessDLQueue(CoreTiming::GetTicks(currentMIPS), __DisplayGetPaceInfo());
+}
+
+DLResult GPUCommon::ProcessDLQueue(u64 nowTicks, const DisplayPaceInfo &pace) {
+	pace_ = pace;
 	if (!resumingFromDebugBreak_) {
-		startingTicks = CoreTiming::GetTicks(currentMIPS);
+		startingTicks = nowTicks;
 		cyclesExecuted = 0;
 
 		// Still busy with earlier work (e.g. the part of a list before its stall address): run the
@@ -1109,7 +1117,7 @@ DLResult GPUCommon::ProcessDLQueue() {
 					// that comes after this, but before we get to deliver the interrupt, shouldn't wait.
 					drawCompleteTicks = startingTicks + cyclesExecuted;
 					busyTicks = std::max(busyTicks, drawCompleteTicks);
-					__GeTriggerSync(GPU_SYNC_DRAW, 1, drawCompleteTicks);
+					TriggerSync(GPU_SYNC_DRAW, 1, drawCompleteTicks);
 				}
 				if (g_coreCollectDebugStats) {
 					gpuStats.perFrame.otherGPUCycles += cyclesExecuted;
@@ -1147,9 +1155,268 @@ DLResult GPUCommon::ProcessDLQueue() {
 	drawCompleteTicks = startingTicks + cyclesExecuted;
 	busyTicks = std::max(busyTicks, drawCompleteTicks);
 
-	__GeTriggerSync(GPU_SYNC_DRAW, 1, drawCompleteTicks);
+	TriggerSync(GPU_SYNC_DRAW, 1, drawCompleteTicks);
 	// Since the event is in CoreTiming, we're in sync.  Just set 0 now.
 	return DLResult::Done;
+}
+
+GPUCommon::~GPUCommon() {
+	// Jobs call virtual functions, so it has to be stopped before the backend goes away.
+	_dbg_assert_(!geThread_);
+}
+
+void GPUCommon::StartGeThread() {
+	_dbg_assert_(!geThread_);
+	geThread_ = std::make_unique<GeThread>(this);
+}
+
+void GPUCommon::StopGeThread() {
+	geThread_.reset();
+}
+
+bool GPUCommon::CanUseGeThread() const {
+	// The debugging tools expect to see things happen in order.
+	return geThread_ && !resumingFromDebugBreak_ && !dumpThisFrame_ && !dumpNextFrame_ && !recorder_.IsActivePending() && !ShouldSplitOverGe();
+}
+
+// Follows the list until it stops, to see if there's little enough to do to not need the thread. It doesn't
+// have to be exact, only the time it takes depends on it.
+bool GPUCommon::NextRunIsShort() const {
+	// Handing it over costs more than running this many commands that don't draw.
+	constexpr int MAX_COMMANDS = 1024;
+	constexpr int MAX_TRANSFER_PIXELS = 32 * 32;
+
+	if (dlQueue.empty()) {
+		return true;
+	}
+	const DisplayList &list = dls[dlQueue.front()];
+	if (list.state == PSP_GE_DL_STATE_PAUSED || list.pendingInterrupt) {
+		return true;
+	}
+
+	struct { u32 pc; u32 offsetAddr; u32 base; } stack[8];
+	int depth = 0;
+	u32 pc = list.pc;
+	u32 offsetAddr = list.offsetAddr;
+	u32 base = gstate.base;
+	u32 transferSize = gstate.transfersize;
+	auto target = [&](u32 data) {
+		return (offsetAddr + (((base & 0x000F0000) << 8) | data)) & 0x0FFFFFFC;
+	};
+
+	for (int i = 0; i < MAX_COMMANDS; i++) {
+		if (pc == list.stall || !Memory::IsValid4AlignedAddress(pc)) {
+			return true;
+		}
+		const u32 op = Memory::ReadUnchecked_U32(pc);
+		pc += 4;
+		switch (op >> 24) {
+		case GE_CMD_PRIM:
+		case GE_CMD_BEZIER:
+		case GE_CMD_SPLINE:
+			// Even a single one may have to decode a large texture.
+			return false;
+		case GE_CMD_BOUNDINGBOX:
+			if ((op & 0xFFFF) > 64) {
+				return false;
+			}
+			break;
+		case GE_CMD_TRANSFERSIZE:
+			transferSize = op;
+			break;
+		case GE_CMD_TRANSFERSTART:
+			if (((transferSize & 0x3FF) + 1) * (((transferSize >> 10) & 0x3FF) + 1) > MAX_TRANSFER_PIXELS) {
+				return false;
+			}
+			break;
+		case GE_CMD_BASE:
+			base = op;
+			break;
+		case GE_CMD_OFFSETADDR:
+			offsetAddr = op << 8;
+			break;
+		case GE_CMD_ORIGIN:
+			offsetAddr = pc - 4;
+			break;
+		case GE_CMD_JUMP:
+			pc = target(op & 0x00FFFFFF);
+			break;
+		case GE_CMD_CALL:
+			if (depth == (int)ARRAY_SIZE(stack)) {
+				return false;
+			}
+			stack[depth++] = { pc, offsetAddr, base };
+			pc = target(op & 0x00FFFFFF);
+			break;
+		case GE_CMD_RET:
+			if (depth > 0) {
+				depth--;
+				pc = stack[depth].pc;
+				offsetAddr = stack[depth].offsetAddr;
+			} else if (list.stackptr > 0) {
+				// Called before the stall.
+				return false;
+			}
+			break;
+		case GE_CMD_SIGNAL:
+		{
+			// There's always an END after it.
+			const u32 end = Memory::IsValidAddress(pc) ? Memory::ReadUnchecked_U32(pc) : 0;
+			const u32 data = ((op & 0xFFFF) << 16) | (end & 0xFFFC);
+			const u32 signalPC = pc - 4;
+			pc += 4;
+			switch ((SignalBehavior)((op >> 16) & 0xFF)) {
+			case PSP_GE_SIGNAL_HANDLER_SUSPEND:
+			case PSP_GE_SIGNAL_HANDLER_CONTINUE:
+				if (list.interruptsEnabled) {
+					// Stops here until that has been handled.
+					return true;
+				}
+				break;
+			case PSP_GE_SIGNAL_JUMP: pc = data; break;
+			case PSP_GE_SIGNAL_RJUMP: pc = signalPC + data; break;
+			case PSP_GE_SIGNAL_OJUMP: pc = target(data); break;
+			case PSP_GE_SIGNAL_CALL:
+			case PSP_GE_SIGNAL_RCALL:
+			case PSP_GE_SIGNAL_OCALL:
+				if (depth == (int)ARRAY_SIZE(stack)) {
+					return false;
+				}
+				stack[depth++] = { pc, offsetAddr, base };
+				switch ((SignalBehavior)((op >> 16) & 0xFF)) {
+				case PSP_GE_SIGNAL_RCALL: pc = signalPC + data; break;
+				case PSP_GE_SIGNAL_OCALL: pc = target(data); break;
+				default: pc = data; break;
+				}
+				break;
+			case PSP_GE_SIGNAL_RET:
+				if (depth == 0) {
+					return false;
+				}
+				depth--;
+				pc = stack[depth].pc;
+				offsetAddr = stack[depth].offsetAddr;
+				base = stack[depth].base;
+				break;
+			default:
+				break;
+			}
+			break;
+		}
+		case GE_CMD_FINISH:
+			// If it doesn't cause an interrupt, the next list follows right away.
+			return list.interruptsEnabled || dlQueue.size() == 1;
+		default:
+			break;
+		}
+	}
+	return false;
+}
+
+DLResult GPUCommon::StartDLQueue(bool lazy) {
+	const DisplayPaceInfo pace = __DisplayGetPaceInfo();
+	// A short list's interrupt should come right on time, not when the thread gets to it.
+	if (!CanUseGeThread() || (!geThread_->Busy() && NextRunIsShort())) {
+		return ProcessDLQueue();
+	}
+	GeThread::Job job{};
+	job.type = GeThread::JobType::RUN;
+	job.ticks = CoreTiming::GetTicks(currentMIPS);
+	job.pace = pace;
+	geThread_->Push(job, lazy);
+	return DLResult::Done;
+}
+
+bool GPUCommon::QueueUpdateStall(int listid, u32 newstall) {
+	// If there's nothing running, it's just as fast to do it right away, and that gets errors right.
+	if (!geThread_ || !geThread_->Busy() || !IsValidListId(listid)) {
+		return false;
+	}
+	GeThread::Job job{};
+	job.type = GeThread::JobType::STALL;
+	job.listOrSize = listid;
+	job.addr = newstall;
+	job.ticks = CoreTiming::GetTicks(currentMIPS);
+	job.pace = __DisplayGetPaceInfo();
+	geThread_->Push(job, true);
+	return true;
+}
+
+void GPUCommon::QueueInvalidateCache(u32 addr, int size, GPUInvalidationType type) {
+	if (!geThread_ || !geThread_->Busy()) {
+		InvalidateCache(addr, size, type);
+		return;
+	}
+	GeThread::Job job{};
+	job.type = GeThread::JobType::INVALIDATE;
+	job.invalidationType = type;
+	job.addr = addr;
+	job.listOrSize = size;
+	geThread_->Push(job, true);
+}
+
+void GPUCommon::QueuePSPFrame() {
+	if (!geThread_ || !geThread_->Busy()) {
+		PSPFrame();
+		return;
+	}
+	GeThread::Job job{};
+	job.type = GeThread::JobType::FRAME;
+	geThread_->Push(job, true);
+}
+
+void GPUCommon::RunGeThreadJob(const GeThread::Job &job) {
+	switch (job.type) {
+	case GeThread::JobType::STALL:
+	{
+		bool runList;
+		UpdateStall(job.listOrSize, job.addr, &runList);
+		if (!runList) {
+			break;
+		}
+		[[fallthrough]];
+	}
+	case GeThread::JobType::RUN:
+		ProcessDLQueue(job.ticks, job.pace);
+		break;
+	case GeThread::JobType::INVALIDATE:
+		InvalidateCache(job.addr, job.listOrSize, job.invalidationType);
+		break;
+	case GeThread::JobType::FRAME:
+		PSPFrame();
+		break;
+	}
+}
+
+void GPUCommon::TriggerSync(GPUSyncType type, int listid, u64 atTicks) {
+	if (GeThread::IsCurrent()) {
+		geThread_->AddResult({ false, type, listid, 0, 0, atTicks });
+	} else {
+		__GeTriggerSync(type, listid, atTicks);
+	}
+}
+
+void GPUCommon::TriggerInterrupt(int listid, u32 pc, u64 atTicks) {
+	const u32 cmd = Memory::ReadUnchecked_U32(pc - 4) >> 24;
+	if (GeThread::IsCurrent()) {
+		geThread_->AddResult({ true, GPU_SYNC_LIST, listid, pc, cmd, atTicks });
+	} else {
+		__GeTriggerInterrupt(listid, pc, cmd, atTicks);
+	}
+}
+
+void GPUCommon::DelaySync(GPUSyncType type, int listid, u64 ticks) {
+	if (type == GPU_SYNC_DRAW) {
+		// Unless there's already more to draw.
+		if (drawCompleteTicks != (u64)-1) {
+			drawCompleteTicks = std::max(drawCompleteTicks, ticks);
+		}
+	} else {
+		DisplayList &dl = dls[listid];
+		if (dl.waitUntilTicks != (u64)-1) {
+			dl.waitUntilTicks = std::max(dl.waitUntilTicks, ticks);
+		}
+	}
 }
 
 bool GPUCommon::ShouldSplitOverGe() const {
@@ -1415,10 +1682,9 @@ void GPUCommon::Execute_End(u32 op, u32 diff) {
 			}
 			// TODO: Technically, jump/call/ret should generate an interrupt, but before the pc change maybe?
 			if (currentList->interruptsEnabled && trigger) {
-				if (__GeTriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted)) {
-					currentList->pendingInterrupt = true;
-					UpdateState(GPUSTATE_INTERRUPT);
-				}
+				TriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted);
+				currentList->pendingInterrupt = true;
+				UpdateState(GPUSTATE_INTERRUPT);
 			}
 		}
 		break;
@@ -1427,10 +1693,9 @@ void GPUCommon::Execute_End(u32 op, u32 diff) {
 		case PSP_GE_SIGNAL_HANDLER_PAUSE:
 			currentList->state = PSP_GE_DL_STATE_PAUSED;
 			if (currentList->interruptsEnabled) {
-				if (__GeTriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted)) {
-					currentList->pendingInterrupt = true;
-					UpdateState(GPUSTATE_INTERRUPT);
-				}
+				TriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted);
+				currentList->pendingInterrupt = true;
+				UpdateState(GPUSTATE_INTERRUPT);
 			}
 			break;
 
@@ -1444,15 +1709,16 @@ void GPUCommon::Execute_End(u32 op, u32 diff) {
 			currentList->subIntrToken = prev & 0xFFFF;
 			UpdateState(GPUSTATE_DONE);
 
-			if (__DisplayLimitTo30FPS()) {
+			if (pace_.limitTo30) {
 				// Make the GE look slow enough that the frame misses the next vblank. Games that drop
 				// to 30fps when they can't make 60 then do. Everything that follows (interrupt, list
 				// and draw sync, busy time) is timed from here.
 				const u64 doneTicks = startingTicks + cyclesExecuted;
-				cyclesExecuted += (int)(__DisplayPaceFrameEnd(paceListStartTicks_, doneTicks) - doneTicks);
+				cyclesExecuted += (int)(__DisplayPaceFrameEnd(paceListStartTicks_, doneTicks, pace_) - doneTicks);
 			}
 
-			if (currentList->interruptsEnabled && __GeTriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted)) {
+			if (currentList->interruptsEnabled) {
+				TriggerInterrupt(currentList->id, currentList->pc, startingTicks + cyclesExecuted);
 				// The context is restored once the finish callback has run, which gets to see the state
 				// the list left behind.  Nothing else runs before then, see InterruptEnd().
 				currentList->pendingInterrupt = true;
@@ -1467,7 +1733,7 @@ void GPUCommon::Execute_End(u32 op, u32 diff) {
 				currentList->state = PSP_GE_DL_STATE_COMPLETED;
 				currentList->waitUntilTicks = startingTicks + cyclesExecuted;
 				busyTicks = std::max(busyTicks, currentList->waitUntilTicks);
-				__GeTriggerSync(GPU_SYNC_LIST, currentList->id, currentList->waitUntilTicks);
+				TriggerSync(GPU_SYNC_LIST, currentList->id, currentList->waitUntilTicks);
 			}
 			break;
 		}
@@ -1489,7 +1755,7 @@ void GPUCommon::CompleteFailedList(DisplayList &list) {
 	list.state = PSP_GE_DL_STATE_COMPLETED;
 	list.waitUntilTicks = startingTicks + cyclesExecuted;
 	busyTicks = std::max(busyTicks, list.waitUntilTicks);
-	__GeTriggerSync(GPU_SYNC_LIST, list.id, list.waitUntilTicks);
+	TriggerSync(GPU_SYNC_LIST, list.id, list.waitUntilTicks);
 }
 
 void GPUCommon::Execute_BoundingBox(u32 op, u32 diff) {
@@ -2104,6 +2370,7 @@ void GPUCommon::DoState(PointerWrap &p) {
 		}
 		// Video frames aren't saved, and the ones before the load are no longer in memory.
 		videos_.clear();
+	hasVideos_ = false;
 	}
 	// List 0 looks the same as no list here, but no list means an empty queue.
 	if (currentID == 0 && (dlQueue.empty() || dlQueue.front() != 0)) {

@@ -46,6 +46,12 @@ static constexpr int MIN_BLOCK_NORMAL_LEN = 12;
 // As long as we can fit a B, we should be fine.
 static constexpr int MIN_BLOCK_EXIT_LEN = 4;
 
+// A block starts at most this far after the end of a cold area it uses, which TBNZ has to reach (32 KB).
+static constexpr ptrdiff_t COLD_AREA_REACH = 0x7000;
+static constexpr int COLD_AREA_SIZE = 0x2000;
+// Two MOVs and B.
+static constexpr int COLD_JUMP_LEN = 12;
+
 Arm64JitBackend::Arm64JitBackend(JitOptions &jitopt)
 	: jo(jitopt), regs_(&jo), fp_(this) {
 	// Automatically disable incompatible options. Pointerify also depends on the CPU's memory base,
@@ -167,6 +173,8 @@ bool Arm64JitBackend::CompileBlock(int block_num, u32 startPC, const IRInst *ins
 		}
 	}
 	BeginWrite(std::min(GetSpaceLeft(), sizeEstimate));
+	PrepareColdArea();
+	const u8 *coldStart = coldPtr_;
 
 	bool wroteCheckedOffset = false;
 	if (jo.enableBlocklink && !jo.useBackJump) {
@@ -176,10 +184,14 @@ bool Arm64JitBackend::CompileBlock(int block_num, u32 startPC, const IRInst *ins
 		WriteDebugPC(startPC);
 
 		// Check the sign bit to check if negative.
-		FixupBranch normalEntry = TBZ(DOWNCOUNTREG, 31);
-		MOVI2R(SCRATCH1, startPC);
-		B(outerLoopPCInSCRATCH1_);
-		SetJumpTarget(normalEntry);
+		if (coldPtr_) {
+			TBNZ(DOWNCOUNTREG, 31, WriteColdJump(startPC, outerLoopPCInSCRATCH1_));
+		} else {
+			FixupBranch normalEntry = TBZ(DOWNCOUNTREG, 31);
+			MOVI2R(SCRATCH1, startPC);
+			B(outerLoopPCInSCRATCH1_);
+			SetJumpTarget(normalEntry);
+		}
 	}
 
 	// Don't worry, the codespace isn't large enough to overflow offsets.
@@ -290,6 +302,8 @@ bool Arm64JitBackend::CompileBlock(int block_num, u32 startPC, const IRInst *ins
 	const u8 *flushStart, *flushEnd;
 	TakeIcacheFlushRange(&flushStart, &flushEnd);
 	AddPendingIcacheFlush(flushStart, flushEnd);
+	if (coldPtr_ != coldStart)
+		AddPendingIcacheFlush(coldStart, coldPtr_);
 	compilingBlockNum_ = -1;
 
 	return true;
@@ -310,6 +324,34 @@ void Arm64JitBackend::FlushPendingIcache() {
 	numPendingFlushes_ = 0;
 }
 
+// Makes sure the block about to be written has a cold area in reach, with space for all its jumps.
+void Arm64JitBackend::PrepareColdArea() {
+	// Those are written out of order, which the write protection of whole pages isn't made for.
+	if (PlatformIsWXExclusive() || !jo.enableBlocklink)
+		return;
+	constexpr int NEEDED = (IRNativeBlock::MAX_EXITS + 1) * COLD_JUMP_LEN;
+	if (coldPtr_ && coldEnd_ - coldPtr_ >= NEEDED && GetCodePointer() - coldPtr_ < COLD_AREA_REACH)
+		return;
+	coldPtr_ = nullptr;
+	coldEnd_ = nullptr;
+	if (GetSpaceLeft() < COLD_AREA_SIZE + 0x1000)
+		return;
+	coldDispatcher_ = GetCodePointer();
+	B(hooks_.dispatcher);
+	coldPtr_ = GetCodePointer();
+	ReserveCodeSpace(COLD_AREA_SIZE);
+	coldEnd_ = GetCodePointer();
+}
+
+const u8 *Arm64JitBackend::WriteColdJump(uint32_t pc, const u8 *target) {
+	const u8 *start = coldPtr_;
+	ARM64XEmitter emitter(start, GetWritablePtrFromCodePtr(start));
+	emitter.MOVI2R(SCRATCH1, pc);
+	emitter.B(target);
+	coldPtr_ = emitter.GetCodePointer();
+	return start;
+}
+
 void Arm64JitBackend::WriteConstExit(uint32_t pc) {
 	int block_num = FindBlockByStart(pc);
 	const IRNativeBlock *nativeBlock = GetNativeBlock(block_num);
@@ -317,6 +359,8 @@ void Arm64JitBackend::WriteConstExit(uint32_t pc) {
 	int exitStart = (int)GetOffset(GetCodePointer());
 	if (block_num >= 0 && jo.enableBlocklink && nativeBlock && nativeBlock->checkedOffset != 0) {
 		B(GetBasePtr() + nativeBlock->checkedOffset);
+	} else if (coldPtr_ && coldEnd_ - coldPtr_ >= COLD_JUMP_LEN) {
+		B(WriteColdJump(pc, dispatcherPCInSCRATCH1_));
 	} else {
 		MOVI2R(SCRATCH1, pc);
 		B(dispatcherPCInSCRATCH1_);
@@ -445,6 +489,8 @@ bool Arm64JitBackend::DescribeCodePtr(const u8 *ptr, std::string &name) const {
 
 void Arm64JitBackend::ClearAllBlocks() {
 	const size_t end = ClearCodeSpace(jitStartOffset_);
+	coldPtr_ = nullptr;
+	coldEnd_ = nullptr;
 	// Whatever was pending is in there.
 	numPendingFlushes_ = 0;
 	FlushIcacheSection(region + jitStartOffset_, region + end);

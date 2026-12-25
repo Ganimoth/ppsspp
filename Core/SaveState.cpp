@@ -230,8 +230,10 @@ int g_screenshotFailures;
 		__UtilityWaitForIO();
 		__SasWaitForMix();
 		__IoWaitForAsync();
-		if (gpu)
+		if (gpu) {
+			GeThreadFinish();
 			gpu->FlushPendingDrawing();
+		}
 
 		auto s = p.Section("SaveStart", 1, 6);
 		if (!s)

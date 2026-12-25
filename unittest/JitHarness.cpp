@@ -2268,9 +2268,13 @@ bool TestVFPUDotJit() {
 		if (!check("ARM64 dot", (DotFunc)start))
 			success = false;
 	}
-	for (int terms = 2; terms <= 4; terms++) {
+	for (int variant = 0; variant < 6; variant++) {
+		const int terms = 2 + variant / 2;
+		const bool fast = (variant & 1) != 0;
 		code.BeginWrite(0x2000);
 		const u8 *routine = GenerateArm64VfpuMultiDot(&code, &fp, X9, terms);
+		if (fast)
+			routine = GenerateArm64VfpuMultiDotFast(&code, &fp, terms, routine);
 		const u8 *start = code.AlignCode16();
 		code.STP(INDEX_PRE, X29, X30, SP, -16);
 		code.MOV(X9, X2);
@@ -2290,7 +2294,15 @@ bool TestVFPUDotJit() {
 		code.EndWrite();
 		const MultiDotFunc fn = (MultiDotFunc)start;
 
-		printf("ARM64 multi-dot, %d terms\n", terms);
+		{
+			alignas(16) float in[20], out[4]{};
+			for (int i = 0; i < 20; i++)
+				in[i] = i < 16 || i - 16 < terms ? 0.3f + 0.7f * i : 0.0f;
+			const double begin = time_now_d();
+			for (int i = 0; i < 1000000; i++)
+				fn(in, out, &mipsr4k);
+			printf("ARM64 multi-dot, %d terms, %s: %.1f ns\n", terms, fast ? "fast" : "general", (time_now_d() - begin) * 1000.0);
+		}
 		float history[4][4]{};
 		int next = 0;
 		auto toBits = [](float f) {

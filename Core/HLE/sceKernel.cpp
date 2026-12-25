@@ -450,7 +450,7 @@ int sceKernelDcacheInvalidateRange(u32 addr, int size)
 		}
 
 		if (addr != 0) {
-			gpu->InvalidateCache(addr, size, GPU_INVALIDATE_HINT);
+			gpu.Unsynced()->QueueInvalidateCache(addr, size, GPU_INVALIDATE_HINT);
 		}
 	}
 	hleEatCycles(190);
@@ -472,7 +472,7 @@ int sceKernelDcacheWritebackAll()
 #endif
 	// Some games seem to use this a lot, it doesn't make sense
 	// to zap the whole texture cache.
-	gpu->InvalidateCache(0, -1, GPU_INVALIDATE_ALL);
+	gpu.Unsynced()->QueueInvalidateCache(0, -1, GPU_INVALIDATE_ALL);
 	hleEatCycles(3524);
 	hleReSchedule("dcache writeback all");
 	return hleNoLog(0);
@@ -487,7 +487,7 @@ int sceKernelDcacheWritebackRange(u32 addr, int size)
 		return hleLogError(Log::sceKernel, SCE_KERNEL_ERROR_INVALID_SIZE);
 
 	if (size > 0 && addr != 0) {
-		gpu->InvalidateCache(addr, size, GPU_INVALIDATE_HINT);
+		gpu.Unsynced()->QueueInvalidateCache(addr, size, GPU_INVALIDATE_HINT);
 	}
 	hleEatCycles(165);
 	return hleNoLog(0);
@@ -502,7 +502,7 @@ int sceKernelDcacheWritebackInvalidateRange(u32 addr, int size)
 		return hleLogError(Log::sceKernel, SCE_KERNEL_ERROR_INVALID_SIZE);
 
 	if (size > 0 && addr != 0) {
-		gpu->InvalidateCache(addr, size, GPU_INVALIDATE_HINT);
+		gpu.Unsynced()->QueueInvalidateCache(addr, size, GPU_INVALIDATE_HINT);
 	}
 	hleEatCycles(165);
 	return hleNoLog(0);
@@ -512,7 +512,7 @@ int sceKernelDcacheWritebackInvalidateAll() {
 #ifdef LOG_CACHE
 	NOTICE_LOG(Log::CPU,"sceKernelDcacheInvalidateAll()");
 #endif
-	gpu->InvalidateCache(0, -1, GPU_INVALIDATE_ALL);
+	gpu.Unsynced()->QueueInvalidateCache(0, -1, GPU_INVALIDATE_ALL);
 	hleEatCycles(1165);
 	hleReSchedule("dcache invalidate all");
 	return hleLogDebug(Log::CPU, 0, "Dcache invalidated");

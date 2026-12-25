@@ -298,6 +298,7 @@
     <ClCompile Include="TestTextureReplacer.cpp" />
     <ClCompile Include="TestBoundingBox.cpp" />
     <ClCompile Include="TestDepthRaster.cpp" />
+    <ClCompile Include="TestSoftwareTransform.cpp" />
     <ClCompile Include="TestVertexJit.cpp" />
     <ClCompile Include="TestVFS.cpp" />
     <ClCompile Include="TestZipSlip.cpp" />

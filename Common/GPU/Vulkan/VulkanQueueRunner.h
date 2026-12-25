@@ -14,6 +14,10 @@
 #include "Common/Data/Collections/TinySet.h"
 #include "Common/GPU/DataFormat.h"
 
+namespace Draw {
+enum class ReadbackMode;
+}
+
 class VKRFramebuffer;
 struct VKRGraphicsPipeline;
 struct VKRComputePipeline;
@@ -197,7 +201,7 @@ struct VKRStep {
 			VKRFramebuffer *src;
 			VkRect2D srcRect;
 			VkImageAspectFlags aspectMask;
-			bool delayed;
+			Draw::ReadbackMode mode;
 		} readback;
 		struct {
 			VkImage image;
@@ -257,7 +261,7 @@ public:
 	}
 
 	// src == 0 means to copy from the sync readback buffer.
-	bool CopyReadbackBuffer(FrameData &frameData, VKRFramebuffer *src, int x, int y, int width, int height, VkImageAspectFlags aspectMask, Draw::DataFormat srcFormat, Draw::DataFormat destFormat, int pixelStride, uint8_t *pixels);
+	bool CopyReadbackBuffer(FrameData &frameData, VKRFramebuffer *src, Draw::ReadbackMode mode, int x, int y, int width, int height, VkImageAspectFlags aspectMask, Draw::DataFormat srcFormat, Draw::DataFormat destFormat, int pixelStride, uint8_t *pixels);
 
 	VKRRenderPass *GetRenderPass(const RPKey &key);
 

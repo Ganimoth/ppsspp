@@ -271,52 +271,78 @@ void DepthRaster4Triangles(int stats[3], uint16_t *depthBuf, int stride, DepthSc
 }
 
 // This will always run on the main thread. Though, might consider moving the transforms out and just storing verts instead?
+template<u32 posFmt>
+static inline Vec4F32 LoadUnscaledPos(const u8 *data) {
+	switch (posFmt) {
+	case GE_VTYPE_POS_8BIT: return Vec4F32::LoadConvertS8((const s8 *)data);
+	case GE_VTYPE_POS_16BIT: return Vec4F32::LoadConvertS16((const s16 *)data);
+	default: return Vec4F32::Load((const float *)data);
+	}
+}
+
+// Four at a time, a step of each in turn: one by one, an in-order CPU spends most of its time waiting for the last step.
+template<u32 posFmt>
+static void TransformPositions(float *dest, const float *worldviewproj, const u8 *src, int stride, int count) {
+	// The scale of the position goes into the matrix.
+	const float scale = posFmt == GE_VTYPE_POS_8BIT ? 1.0f / 128.0f : (posFmt == GE_VTYPE_POS_16BIT ? 1.0f / 32768.0f : 1.0f);
+	const Vec4F32 col0 = Vec4F32::Load(worldviewproj) * scale;
+	const Vec4F32 col1 = Vec4F32::Load(worldviewproj + 4) * scale;
+	const Vec4F32 col2 = Vec4F32::Load(worldviewproj + 8) * scale;
+	const Vec4F32 col3 = Vec4F32::Load(worldviewproj + 12);
+
+	int i = 0;
+	for (; i + 4 <= count; i += 4) {
+		const Vec4F32 p0 = LoadUnscaledPos<posFmt>(src);
+		const Vec4F32 p1 = LoadUnscaledPos<posFmt>(src + stride);
+		const Vec4F32 p2 = LoadUnscaledPos<posFmt>(src + stride * 2);
+		const Vec4F32 p3 = LoadUnscaledPos<posFmt>(src + stride * 3);
+		const Vec4F32 xy0 = col0.MulLane<0>(p0) + col1.MulLane<1>(p0);
+		const Vec4F32 xy1 = col0.MulLane<0>(p1) + col1.MulLane<1>(p1);
+		const Vec4F32 xy2 = col0.MulLane<0>(p2) + col1.MulLane<1>(p2);
+		const Vec4F32 xy3 = col0.MulLane<0>(p3) + col1.MulLane<1>(p3);
+		const Vec4F32 z0 = col2.MulLane<2>(p0) + col3;
+		const Vec4F32 z1 = col2.MulLane<2>(p1) + col3;
+		const Vec4F32 z2 = col2.MulLane<2>(p2) + col3;
+		const Vec4F32 z3 = col2.MulLane<2>(p3) + col3;
+		(xy0 + z0).Store(dest);
+		(xy1 + z1).Store(dest + 4);
+		(xy2 + z2).Store(dest + 8);
+		(xy3 + z3).Store(dest + 12);
+		src += stride * 4;
+		dest += 16;
+	}
+	for (; i < count; i++) {
+		const Vec4F32 p = LoadUnscaledPos<posFmt>(src);
+		((col0.MulLane<0>(p) + col1.MulLane<1>(p)) + (col2.MulLane<2>(p) + col3)).Store(dest);
+		src += stride;
+		dest += 4;
+	}
+}
+
 void DecodeAndTransformForDepthRaster(float *dest, const float *worldviewproj, const void *vertexData, int indexLowerBound, int indexUpperBound, const VertexDecoder *dec, u32 vertTypeID) {
 	// TODO: Ditch skinned and morphed prims for now since we don't have a fast way to skin without running the full decoder.
 	_dbg_assert_((vertTypeID & (GE_VTYPE_WEIGHT_MASK | GE_VTYPE_MORPHCOUNT_MASK)) == 0);
 
-	int vertexStride = dec->VertexSize();
-	int offset = dec->posoff;
-
-	Mat4F32 mat(worldviewproj);
-
-	const u8 *startPtr = (const u8 *)vertexData + indexLowerBound * vertexStride;
-	int count = indexUpperBound - indexLowerBound + 1;
+	const int stride = dec->VertexSize();
+	const u8 *src = (const u8 *)vertexData + indexLowerBound * stride + dec->posoff;
+	const int count = indexUpperBound - indexLowerBound + 1;
 
 	switch (vertTypeID & GE_VTYPE_POS_MASK) {
 	case GE_VTYPE_POS_FLOAT:
-		for (int i = 0; i < count; i++) {
-			const float *data = (const float *)(startPtr + i * vertexStride + offset);
-			Vec4F32::Load(data).AsVec3ByMatrix44(mat).Store(dest + i * 4);
-		}
+		TransformPositions<GE_VTYPE_POS_FLOAT>(dest, worldviewproj, src, stride, count);
 		break;
 	case GE_VTYPE_POS_16BIT:
-		for (int i = 0; i < count; i++) {
-			const s16 *data = ((const s16 *)((const s8 *)startPtr + i * vertexStride + offset));
-			Vec4F32::LoadConvertS16(data).Mul(1.0f / 32768.f).AsVec3ByMatrix44(mat).Store(dest + i * 4);
-		}
+		TransformPositions<GE_VTYPE_POS_16BIT>(dest, worldviewproj, src, stride, count);
 		break;
 	case GE_VTYPE_POS_8BIT:
-		for (int i = 0; i < count; i++) {
-			const s8 *data = (const s8 *)startPtr + i * vertexStride + offset;
-			Vec4F32::LoadConvertS8(data).Mul(1.0f / 128.0f).AsVec3ByMatrix44(mat).Store(dest + i * 4);
-		}
+		TransformPositions<GE_VTYPE_POS_8BIT>(dest, worldviewproj, src, stride, count);
 		break;
 	}
 }
 
 void TransformPredecodedForDepthRaster(float *dest, const float *worldviewproj, const void *decodedVertexData, const DecVtxFormat &fmt, int count) {
-	int vertexStride = fmt.stride;
-	int offset = fmt.posoff;
-
-	Mat4F32 mat(worldviewproj);
-
-	const u8 *startPtr = (const u8 *)decodedVertexData;
 	// Decoded position format is always float3.
-	for (int i = 0; i < count; i++) {
-		const float *data = (const float *)(startPtr + i * vertexStride + offset);
-		Vec4F32::Load(data).AsVec3ByMatrix44(mat).Store(dest + i * 4);
-	}
+	TransformPositions<GE_VTYPE_POS_FLOAT>(dest, worldviewproj, (const u8 *)decodedVertexData + fmt.posoff, fmt.stride, count);
 }
 
 void ConvertPredecodedThroughForDepthRaster(float *dest, const void *decodedVertexData, const VertexDecoder *dec, int count) {

@@ -25,6 +25,7 @@
 #include "Common/File/FileUtil.h"
 #include "Common/GPU/GraphicsContext.h"
 #include "Common/StringUtils.h"
+#include "Common/System/Display.h"
 #include "Common/Data/Text/StringWriter.h"
 #include "Common/VR/PPSSPPVR.h"
 
@@ -215,8 +216,15 @@ u32 GPU_Vulkan::CheckGPUFeatures() const {
 
 	VulkanContext *vulkan = (VulkanContext *)draw_->GetNativeObject(Draw::NativeObject::CONTEXT);
 
-	if (vulkan->SupportsPreRotation() && g_Config.bSkipBufferEffects) {
+	// KHR display surfaces may report IDENTITY only even when we rotate app-side
+	// for a portrait panel (see PanelRotationDegrees in VulkanContext). With
+	// unbuffered rendering the game draws straight into the swapchain, so the
+	// geometry has to be rotated in the vertex shader like on Android.
+	const bool appRotatedDisplay = vulkan->GetWindowSystem() == WINDOWSYSTEM_DISPLAY &&
+		g_display.rotation != DisplayRotation::ROTATE_0;
+	if ((vulkan->SupportsPreRotation() || appRotatedDisplay) && g_Config.bSkipBufferEffects) {
 		features |= GPU_USE_PRE_ROTATION;
+		INFO_LOG(Log::G3D, "Pre-rotation: surface=%d appRotatedDisplay=%d rotation=%d", (int)vulkan->SupportsPreRotation(), (int)appRotatedDisplay, (int)g_display.rotation);
 	}
 
 	if (!draw_->GetBugs().Has(Draw::Bugs::PVR_BAD_16BIT_TEXFORMATS)) {

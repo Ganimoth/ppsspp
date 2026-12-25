@@ -277,6 +277,27 @@ static u32 sceRtcGetTickResolution()
 	return hleLogDebug(Log::sceRtc, 1000000);
 }
 
+// Some games (Dante's Inferno) wait by reading the clock over and over. That's all the CPU does then, so let
+// more time pass per read. Only if the same code keeps calling with next to nothing done in between.
+static int CyclesForClockRead(int cycles) {
+	constexpr int MAX_CYCLES_BETWEEN = 200;
+	constexpr int MIN_READS = 16;
+	static u64 lastReadTicks;
+	static u32 lastReadRA;
+	static int reads;
+
+	const u64 now = CoreTiming::GetTicks(currentMIPS);
+	const u32 ra = currentMIPS->r[MIPS_REG_RA];
+	reads = ra == lastReadRA && now - lastReadTicks <= MAX_CYCLES_BETWEEN ? reads + 1 : 0;
+	if (reads >= MIN_READS) {
+		// But not past the next event.
+		cycles += std::clamp(currentMIPS->downcount - cycles, 0, (int)usToCycles(20));
+	}
+	lastReadRA = ra;
+	lastReadTicks = now + cycles;
+	return cycles;
+}
+
 static u32 sceRtcGetCurrentTick(u32 tickPtr)
 {
 	VERBOSE_LOG(Log::sceRtc, "sceRtcGetCurrentTick(%08x)", tickPtr);
@@ -285,7 +306,7 @@ static u32 sceRtcGetCurrentTick(u32 tickPtr)
 	if (Memory::IsValid4AlignedRange(tickPtr, 8)) {
 		Memory::WriteUnchecked_U64(curTick, tickPtr);
 	}
-	hleEatCycles(300);
+	hleEatCycles(CyclesForClockRead(300));
 	hleReSchedule("rtc current tick");
 	return hleNoLog(0);
 }

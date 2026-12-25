@@ -31,11 +31,24 @@ void Register_sceDisplay();
 bool __DisplayGetFramebuf(PSPPointer<u8> *topaddr, u32 *linesize, GEBufferFormat *pixelFormat, int mode);
 void __DisplaySetFramebuf(u32 topaddr, int linesize, int pixelformat, int sync);
 
-// Whether to limit the frame rate to 30fps, from the setting and the compat flag.
-bool __DisplayLimitTo30FPS();
-// For that: when the GE should be done with a list that started at listStartTicks and would be done
+// Does the flip of an earlier vblank, if that had to wait for the GE thread.
+void __DisplayFinishDeferredFlip();
+
+// What the display looks like when a list is started. The list may run on another thread (GeThread.h).
+struct DisplayPaceInfo {
+	u64 lastVblankTicks;
+	u32 flips;
+	// Get the game to 30 fps by making the GE look slow, see __DisplayPaceFrameEnd.
+	bool limitTo30;
+};
+DisplayPaceInfo __DisplayGetPaceInfo();
+
+// To limit the frame rate to 30fps: when the GE should be done with a list that started at listStartTicks and would be done
 // at doneTicks, so its frame goes up every other vblank. Returns doneTicks or later.
-u64 __DisplayPaceFrameEnd(u64 listStartTicks, u64 doneTicks);
+u64 __DisplayPaceFrameEnd(u64 listStartTicks, u64 doneTicks, const DisplayPaceInfo &info);
+// The earliest that a list that starts now gets done, if it's known to be held back. Otherwise 0. While the GE
+// thread is busy, it may be changing what this depends on.
+u64 __DisplayGetPacedFrameEnd(u64 listStartTicks, const DisplayPaceInfo &info);
 // How many times the game has switched to a different framebuffer, its real frame rate (headless's
 // --frame-stats). Setting the same one again doesn't count.
 int __DisplayGetFramebufChanges();
