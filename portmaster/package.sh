@@ -29,7 +29,7 @@ cp $B/deps/sdl3/share/licenses/SDL3/LICENSE.txt $P/licenses/LICENSE.SDL3.txt
 cp $B/deps/SDL_ttf/external/freetype/docs/FTL.TXT $P/licenses/LICENSE.FreeType.txt
 cp $B/deps/SDL_ttf/external/harfbuzz/COPYING $P/licenses/LICENSE.HarfBuzz.txt
 
-cp portmaster/patches/sdl3-shim-exit.patch $P/patches/
+cp portmaster/sdl3-shim/*.patch $P/patches/
 # The changes to PPSSPP itself, without the packaging
 git diff v2.0.2 HEAD -- . ':!portmaster' > $P/patches/ppsspp-2.0.2-handheld.patch
 

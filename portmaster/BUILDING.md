@@ -24,16 +24,10 @@ export HANDHELD_SYSROOT=$HOME/davpsp/sysroot
 
 ## 2. SDL3 (the shim over SDL2)
 
-The handheld firmwares only have SDL2, so the port ships bmdhacks's SDL3-on-SDL2 shim with the fs2open port's Vulkan patch, never a real SDL3. Get the source and SPIRV-Cross as in step 4 of the fs2open port's `handheld/BUILDING.md` (bmdhacks/SDL `6057d79` plus `sdl3-shim-vulkan.patch`), here in `~/sdl3-shim/src` and `~/sdl3-shim/SPIRV-Cross`. It needs two more fixes for crashes on exit, `patches/sdl3-shim-exit.patch`, applied to a copy:
+The handheld firmwares only have SDL2, so the port ships bmdhacks's SDL3-on-SDL2 shim, never a real SDL3. `sdl3-shim/` has the port's two patches for it (`sdl3-shim-vulkan.patch` adds Vulkan windows and firmware fixes, `sdl3-shim-exit.patch` fixes crashes on exit) and a script that downloads the source at fixed commits, patches it, builds it and installs it into `build-handheld/deps/sdl3`:
 
 ```bash
-mkdir -p build-handheld/deps && cp -a ~/sdl3-shim/src build-handheld/deps/sdl3-src && patch -d build-handheld/deps/sdl3-src -p1 < portmaster/patches/sdl3-shim-exit.patch
-```
-
-Configure and build `build-handheld/deps/sdl3-src` into `build-handheld/deps/sdl3-build` with the `cmake` command, options and toolchain file of that same step 4, then install it:
-
-```bash
-cmake --install build-handheld/deps/sdl3-build --prefix $PWD/build-handheld/deps/sdl3
+portmaster/sdl3-shim/build.sh
 ```
 
 ## 3. SDL3_ttf

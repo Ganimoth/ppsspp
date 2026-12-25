@@ -50,7 +50,7 @@ They are in `patches/`:
 - **Errors instead of aborts** when the display can't be used, so that the GLES fallback works.
 - **Vulkan loader.** It is opened with `RTLD_DEEPBIND`, because on Rockchip firmwares the Mali blob's own `vk*` functions got mixed into it. `PPSSPP_VULKAN_LIBRARY` names the loader to use, and `PPSSPP_VULKAN_CHECKED=1` skips PPSSPP's own test of the driver.
 - **Shoulder buttons.** L and R are part of the default gamepad mapping.
-- **SDL3 shim: crashes on exit.** The GL context was deleted twice, and SDL2 was unloaded while its PulseAudio thread still ran. `sdl3-shim-exit.patch`, on top of the fs2open port's shim.
+- **SDL3 shim: crashes on exit.** The GL context was deleted twice, and SDL2 was unloaded while its PulseAudio thread still ran. `sdl3-shim-exit.patch`, on top of `sdl3-shim-vulkan.patch`.
 
 DavPSP's own changes and defaults are not included.
 
