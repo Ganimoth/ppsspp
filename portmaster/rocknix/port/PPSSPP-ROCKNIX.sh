@@ -29,18 +29,12 @@ if [ -n "$controlfolder" ]; then
 fi
 
 # --- Libraries ------------------------------------------------------------------------------------
-# SDL3_ttf is bundled, as most ROCKNIX images don't have it. SDL3 is the system's, with a bundled one for
-# images without it. PortMaster's get_controls puts /usr/lib/compat on the path, which is for ports that
-# need older libraries, so start from an empty path.
+# SDL3_ttf is bundled, as most ROCKNIX images don't have it. Everything else,
+# SDL3 included, is the system's. PortMaster's get_controls puts /usr/lib/compat on the path, which is for
+# ports that need older libraries.
 export LD_LIBRARY_PATH="$GAMEDIR/libs"
 # Earlier versions of this port had SDL3 here, where it would be used instead of the system's
 rm -f libs/libSDL3.so.0
-if [ -e /usr/lib/libSDL3.so.0 ]; then
-  echo "ppsspp: using the system's SDL3"
-else
-  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$GAMEDIR/libs/fallback"
-  echo "ppsspp: no SDL3 in the system, using the bundled one"
-fi
 export SDL_VIDEO_DRIVER=wayland
 # Handhelds have no mouse, and the compositor would show a cursor in PPSSPP's menus
 export PPSSPP_HIDE_CURSOR=1

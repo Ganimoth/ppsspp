@@ -22,7 +22,7 @@ The build machine also needs `wayland-scanner` (`sudo apt install libwayland-bin
 
 ## 2. SDL3 and SDL3_ttf
 
-SDL 3.4.10 is the version ROCKNIX packages, and the options follow its `SDL3/package.mk`. Its two SDL3 patches only concern KMSDRM and libmali headers, and aren't needed on Wayland. The launcher uses the system's SDL3, and this one only if there is none. SDL3_ttf is always bundled, as ROCKNIX only has it on a few devices.
+SDL 3.4.10 is the version ROCKNIX packages, and the options follow its `SDL3/package.mk`. Its two SDL3 patches only concern KMSDRM and libmali headers, and aren't needed on Wayland. This SDL3 is only for building, the package uses the system's. SDL3_ttf is bundled, as ROCKNIX only has it on a few devices.
 
 ```bash
 curl -L https://www.libsdl.org/release/SDL3-3.4.10.tar.gz -o build-rocknix/deps/SDL3-3.4.10.tar.gz && echo "12b34280415ec8418c864408b93d008a20a6530687ee613d60bfbd20411f2785  build-rocknix/deps/SDL3-3.4.10.tar.gz" | sha256sum -c && tar xzf build-rocknix/deps/SDL3-3.4.10.tar.gz -C build-rocknix/deps
