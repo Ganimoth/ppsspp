@@ -24,7 +24,19 @@ list(TRANSFORM FFMPEG_SOURCES PREPEND ${FFMPEG_SRC_DIR}/)
 # Reconfigure when the list changes.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS sources.mk)
 
+# FFmpeg's own NEON code for 64-bit ARM, from the same release. config.h turns it on with this define.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	enable_language(ASM)
+	file(GLOB FFMPEG_NEON_SOURCES CONFIGURE_DEPENDS ${FFMPEG_SRC_DIR}/libav*/aarch64/*.c ${FFMPEG_SRC_DIR}/libav*/aarch64/*.S)
+	list(REMOVE_ITEM FFMPEG_NEON_SOURCES ${FFMPEG_SRC_DIR}/libavutil/aarch64/asm.S ${FFMPEG_SRC_DIR}/libavcodec/aarch64/neon.S)
+	list(APPEND FFMPEG_SOURCES ${FFMPEG_NEON_SOURCES})
+	set(FFMPEG_NEON ON)
+endif()
+
 add_library(ffmpeg STATIC ${FFMPEG_SOURCES})
+if(FFMPEG_NEON)
+	target_compile_definitions(ffmpeg PRIVATE FF_PPSSPP_ARM64_NEON)
+endif()
 set_target_properties(ffmpeg PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 # config.h is only for FFmpeg itself.
@@ -47,5 +59,5 @@ if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
 	target_compile_options(ffmpeg PRIVATE /W0)
 else()
 	# Except calls to undeclared functions, which mean a wrong HAVE_ in config.h.
-	target_compile_options(ffmpeg PRIVATE -w -Werror=implicit-function-declaration)
+	target_compile_options(ffmpeg PRIVATE -w $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>)
 endif()

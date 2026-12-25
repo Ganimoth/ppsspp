@@ -2150,4 +2150,34 @@
 #define CONFIG_LIBRTMPTE_PROTOCOL 0
 #define CONFIG_LIBSSH_PROTOCOL 0
 #define CONFIG_LIBSMBCLIENT_PROTOCOL 0
+
+/* What configure finds on 64-bit ARM Linux. CMakeLists.txt sets this when it builds the aarch64 folders. */
+#ifdef FF_PPSSPP_ARM64_NEON
+#undef ARCH_AARCH64
+#define ARCH_AARCH64 1
+#undef HAVE_ARMV8
+#define HAVE_ARMV8 1
+#undef HAVE_NEON
+#define HAVE_NEON 1
+#undef HAVE_VFP
+#define HAVE_VFP 1
+#undef HAVE_ARMV8_EXTERNAL
+#define HAVE_ARMV8_EXTERNAL 1
+#undef HAVE_NEON_EXTERNAL
+#define HAVE_NEON_EXTERNAL 1
+#undef HAVE_VFP_EXTERNAL
+#define HAVE_VFP_EXTERNAL 1
+#undef HAVE_FAST_64BIT
+#define HAVE_FAST_64BIT 1
+#undef HAVE_FAST_CLZ
+#define HAVE_FAST_CLZ 1
+#undef HAVE_FAST_UNALIGNED
+#define HAVE_FAST_UNALIGNED 1
+#undef HAVE_SIMD_ALIGN_16
+#define HAVE_SIMD_ALIGN_16 1
+#undef HAVE_SECTION_DATA_REL_RO
+#define HAVE_SECTION_DATA_REL_RO 1
+/* HAVE_INLINE_ASM stays off: the inline CABAC decoder is slower than clang's on the Cortex-A35. */
+#endif
+
 #endif /* FFMPEG_CONFIG_H */
