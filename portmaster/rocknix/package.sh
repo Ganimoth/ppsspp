@@ -13,6 +13,9 @@ $STRIP -o $P/ppsspp-rocknix $B/emu/PPSSPPSDL
 $STRIP -o $P/libs/libSDL3.so.0 $B/deps/prefix/lib/libSDL3.so.0
 $STRIP -o $P/libs/libSDL3_ttf.so.0 $B/deps/prefix/lib/libSDL3_ttf.so.0
 cp -r $B/emu/assets $P/
+mkdir $P/assets/fonts
+cp portmaster/fonts/*.ttf $P/assets/fonts/
+cp portmaster/fonts/licenses/* $P/licenses/
 cp portmaster/rocknix/port/PPSSPP-ROCKNIX.sh $B/port/
 cp portmaster/rocknix/port/ppsspp-rocknix/* $P/
 

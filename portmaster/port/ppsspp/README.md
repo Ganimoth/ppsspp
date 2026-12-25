@@ -90,7 +90,7 @@ ppsspp/
 
 The firmware provides SDL2, GLES and EGL. libcurl (`libcurl.so.4`) is optional, for HTTPS.
 
-The menus use PPSSPP's own fonts, which have no Chinese, Japanese or Korean characters. The build has no fontconfig to find a system font with them, so menus and game titles in those languages show missing characters. Text the games draw themselves isn't affected.
+Choose the language under Settings, General, Language. `assets/fonts/` has fonts for the ones PPSSPP's own fonts don't cover: Korean, Chinese, Japanese, Thai, Lao, Khmer, Arabic script and Hebrew. In Arabic, Persian and Hebrew, Latin words within a line come out reversed, as the build has no FriBidi.
 
 ## Licenses
 

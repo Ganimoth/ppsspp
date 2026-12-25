@@ -392,6 +392,14 @@ void TextDrawerSDL::PrepareFallbackFonts(std::string_view locale) {
 		}
 	}
 
+	// Fonts packaged with the app, for systems that have none for some languages. After the system's own.
+	std::vector<File::FileInfo> packagedFonts;
+	if (g_VFS.Exists("fonts") && g_VFS.GetFileListing("fonts", &packagedFonts, "ttf")) {
+		for (const File::FileInfo &info : packagedFonts) {
+			addFallbackUnique(std::make_pair(info.fullName.ToString(), 0), false);
+		}
+	}
+
 	const bool haveEmojiFont = std::any_of(fallbackFontPaths_.begin(), fallbackFontPaths_.end(), [](const FallbackFontPath &fallback) {
 		return fallback.emoji;
 	});

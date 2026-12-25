@@ -13,6 +13,9 @@ $STRIP -o $P/ppsspp.aarch64 $B/emu/PPSSPPSDL
 $STRIP -o $P/libs.aarch64/libSDL3.so.0 $B/deps/sdl3/lib/libSDL3.so.0
 $STRIP -o $P/libs.aarch64/libSDL3_ttf.so.0 $B/deps/sdl3/lib/libSDL3_ttf.so.0
 cp -r $B/emu/assets $P/
+mkdir $P/assets/fonts
+cp portmaster/fonts/*.ttf $P/assets/fonts/
+cp portmaster/fonts/licenses/* $P/licenses/
 cp portmaster/port/PPSSPP.sh $B/port/
 cp portmaster/port/ppsspp/* $P/
 touch $P/roms/.keep
