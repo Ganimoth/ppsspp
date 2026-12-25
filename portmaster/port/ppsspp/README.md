@@ -1,6 +1,6 @@
 # PPSSPP 2.0.2 for PortMaster (test build)
 
-[PPSSPP](https://github.com/hrydgard/ppsspp) v2.0.2 for aarch64 Linux handhelds (RK3326, RK3566, H700 and similar), packaged as a PortMaster port. It uses the firmware's Vulkan driver if it works, otherwise the bundled malisx2 driver, otherwise GLES. This is the setup of the DavPSP port, with lcdyk0517's speed changes.
+[PPSSPP](https://github.com/hrydgard/ppsspp) v2.0.2 for aarch64 Linux handhelds (RK3326, RK3566, H700 and similar), packaged as a PortMaster port. It uses the firmware's Vulkan driver if it works, otherwise the bundled malisx2 driver, otherwise GLES. This is the setup of the DavPSP port, with jokubasver's speed changes.
 
 ## Install
 
@@ -56,7 +56,7 @@ DavPSP's own changes and defaults are not included.
 
 ## Speed changes
 
-By [lcdyk0517](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
+By [jokubasver](https://github.com/jokubasver), from [lcdyk0517's 3326_cores_builds](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
 
 - **GE thread.** Display lists run on their own thread. Only with Vulkan. If a game glitches or hangs, set `GeThread = False` under `[Graphics]` in `ppsspp.ini` and try again.
 - **Sound mixing on its own thread**, on by default.

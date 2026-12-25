@@ -38,7 +38,7 @@ ROCKNIX's own PPSSPP is another version (v1.20.2 in December 2026) with other co
 
 ## Speed changes
 
-By [lcdyk0517](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
+By [jokubasver](https://github.com/jokubasver), from [lcdyk0517's 3326_cores_builds](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
 
 - **GE thread.** Display lists run on their own thread. Only with Vulkan. If a game glitches or hangs, set `GeThread = False` under `[Graphics]` in `ppsspp.ini` and try again.
 - **Sound mixing on its own thread**, on by default.

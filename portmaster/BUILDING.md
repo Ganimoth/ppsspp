@@ -51,7 +51,7 @@ cmake --build build-handheld/deps/ttf-build -j$(nproc) && cmake --install build-
 
 ## 4. Clang and the profile
 
-The speed changes are commit `931f88b` of https://github.com/lcdyk0517/3326_cores_builds (`patch/ppsspp.patch`, SHA-256 `aecd181195246cb46dfbcb118131819ceac7733241d9a1a63e4fffc5b190c09d`, and `patch/ppsspp-ffmpeg-neon.patch`), already on this branch. Their profile was recorded with Clang 21. The packages below, unpacked rather than installed, are from https://apt.llvm.org/jammy (`llvm-toolchain-jammy-21`), version 21.1.8:
+The speed changes are by jokubasver, commit `931f88b` of https://github.com/lcdyk0517/3326_cores_builds (`patch/ppsspp.patch`, SHA-256 `aecd181195246cb46dfbcb118131819ceac7733241d9a1a63e4fffc5b190c09d`, and `patch/ppsspp-ffmpeg-neon.patch`), already on this branch. Their profile was recorded with Clang 21. The packages below, unpacked rather than installed, are from https://apt.llvm.org/jammy (`llvm-toolchain-jammy-21`), version 21.1.8:
 
 ```
 36e34868f1e843a83b86972d9c393058fe7f051c4da6cfd190e9657909a0c2d3  clang-21.deb
