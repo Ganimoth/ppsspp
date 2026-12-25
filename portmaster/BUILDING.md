@@ -55,15 +55,45 @@ cmake -S build-handheld/deps/SDL_ttf -B build-handheld/deps/ttf-build -DCMAKE_TO
 cmake --build build-handheld/deps/ttf-build -j$(nproc) && cmake --install build-handheld/deps/ttf-build
 ```
 
-## 4. The emulator
+## 4. Clang and the profile
+
+The speed changes are commit `931f88b` of https://github.com/lcdyk0517/3326_cores_builds (`patch/ppsspp.patch`, SHA-256 `aecd181195246cb46dfbcb118131819ceac7733241d9a1a63e4fffc5b190c09d`, and `patch/ppsspp-ffmpeg-neon.patch`), already on this branch. Their profile was recorded with Clang 21. The packages below, unpacked rather than installed, are from https://apt.llvm.org/jammy (`llvm-toolchain-jammy-21`), version 21.1.8:
+
+```
+36e34868f1e843a83b86972d9c393058fe7f051c4da6cfd190e9657909a0c2d3  clang-21.deb
+03c97ffa5b7d791ecbb65e37c10e0d47ddebc11165d388a6bd750fcca773a489  libclang-common-21-dev.deb
+8bd36f3e4d1dc76ce8cbadabdb9280a445b91f998b8aeedf1ad4ad88d4e5dfad  libclang-cpp21.deb
+877267c2bf8abdbabe21ba8c42ebd21bacd34cf9a9684fb0bae9d1dcc6fa79fd  libclang1-21.deb
+13fdd571dadfe7d55325fafbb84b0e09e4f97157ade4b4928bf7b4866426ac8b  libllvm21.deb
+1d2d0b57dd351c7152e52515ccae786a7fc459b757b865cdde57ad71a96a3d15  lld-21.deb
+48d9d1458f542242914773beca81f1ab97868b85b8835a64a9530891bb0a3113  llvm-21-linker-tools.deb
+4195ee432f7290700290b3be04aa2c703043a2a8fcba12131150cb7df017eb88  llvm-21.deb
+```
+
+Put them in `build-llvm/debs` and unpack them:
 
 ```bash
-cmake -S . -B build-handheld/emu -DCMAKE_TOOLCHAIN_FILE=$PWD/portmaster/cmake/toolchain-aarch64.cmake -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-mcpu=cortex-a35 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a35 \
+for d in build-llvm/debs/*.deb; do dpkg -x $d build-llvm/root; done
+```
+
+```bash
+xz -dc < portmaster/pgo/ppsspp.profdata.xz > build-llvm/ppsspp.profdata
+```
+
+```bash
+export HANDHELD_LLVM=$PWD/build-llvm/root/usr/lib/llvm-21 LD_LIBRARY_PATH=$PWD/build-llvm/root/usr/lib/x86_64-linux-gnu
+```
+
+## 5. The emulator
+
+```bash
+cmake -S . -B build-handheld/emu -DCMAKE_TOOLCHAIN_FILE=$PWD/portmaster/cmake/toolchain-aarch64-clang.cmake -DCMAKE_BUILD_TYPE=Release \
+  -DPPSSPP_PROFILE=$PWD/build-llvm/ppsspp.profdata \
+  -DCMAKE_C_FLAGS=-mcpu=cortex-a35 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a35 -DCMAKE_ASM_FLAGS=-mcpu=cortex-a35 \
   -DSDL3_DIR=$PWD/build-handheld/deps/sdl3/lib/cmake/SDL3 -DSDL3_ttf_DIR=$PWD/build-handheld/deps/sdl3/lib/cmake/SDL3_ttf \
   -DUSING_GLES2=ON -DUSING_EGL=OFF -DUSING_FBDEV=ON -DUSING_X11_VULKAN=OFF -DUSE_WAYLAND_WSI=OFF -DUSE_VULKAN_DISPLAY_KHR=ON \
   -DUSE_DISCORD=OFF -DHEADLESS=OFF -DUNITTEST=OFF -DUSE_SYSTEM_LIBPNG=OFF -DUSE_CCACHE=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Fontconfig=ON \
-  -DCMAKE_EXE_LINKER_FLAGS="-L$HANDHELD_SYSROOT/usr/lib/aarch64-linux-gnu -Wl,--as-needed -Wl,--unresolved-symbols=ignore-in-shared-libs"
+  -DCMAKE_EXE_LINKER_FLAGS="--ld-path=$HANDHELD_LLVM/bin/ld.lld -L$HANDHELD_SYSROOT/usr/lib/aarch64-linux-gnu -Wl,--as-needed -Wl,--unresolved-symbols=ignore-in-shared-libs"
 ```
 
 ```bash
@@ -72,7 +102,7 @@ make -C build-handheld/emu -j$(nproc) PPSSPPSDL
 
 `--unresolved-symbols=ignore-in-shared-libs` is needed because the sysroot's libraries depend on others that aren't unpacked. `-mcpu=cortex-a35` tunes for the RK3326; the binary runs on the others too.
 
-## 5. The port folder
+## 6. The port folder
 
 `portmaster/package.sh` puts everything into `build-handheld/port/` and zips it:
 

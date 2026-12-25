@@ -1,6 +1,6 @@
 # Building PPSSPP for ROCKNIX
 
-A plain aarch64 build with a real SDL3 on Wayland, to compare with the handheld port in [../BUILDING.md](../BUILDING.md). It has the same source, compiler (GCC 11) and CPU flags. All commands run from the PPSSPP source folder; the build goes in `build-rocknix/`, which git ignores. Do steps 1 and 3 of the handheld port's guide first (build machine, sysroot, the SDL_ttf source).
+A plain aarch64 build with a real SDL3 on Wayland, to compare with the handheld port in [../BUILDING.md](../BUILDING.md). It has the same source, compiler (Clang 21) and CPU flags. All commands run from the PPSSPP source folder; the build goes in `build-rocknix/`, which git ignores. Do steps 1, 3 and 4 of the handheld port's guide first (build machine, sysroot, the SDL_ttf source, Clang and the profile).
 
 ## 1. Sysroot
 
@@ -48,12 +48,12 @@ cmake -S build-handheld/deps/SDL_ttf -B build-rocknix/deps/ttf-build -DCMAKE_TOO
 The graphics options are those of ROCKNIX's own `ppsspp-sa` package for GLES, Vulkan and Wayland.
 
 ```bash
-cmake -S . -B build-rocknix/emu -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-mcpu=cortex-a35 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a35 \
+cmake -S . -B build-rocknix/emu -DCMAKE_TOOLCHAIN_FILE=$PWD/portmaster/cmake/toolchain-aarch64-clang.cmake -DCMAKE_BUILD_TYPE=Release \
+  -DPPSSPP_PROFILE=$PWD/build-llvm/ppsspp.profdata -DCMAKE_C_FLAGS=-mcpu=cortex-a35 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a35 -DCMAKE_ASM_FLAGS=-mcpu=cortex-a35 \
   -DSDL3_DIR=$PWD/build-rocknix/deps/prefix/lib/cmake/SDL3 -DSDL3_ttf_DIR=$PWD/build-rocknix/deps/prefix/lib/cmake/SDL3_ttf \
   -DUSING_GLES2=ON -DUSING_EGL=OFF -DUSING_FBDEV=ON -DUSING_X11_VULKAN=OFF -DUSE_WAYLAND_WSI=ON -DUSE_VULKAN_DISPLAY_KHR=ON \
   -DUSE_DISCORD=OFF -DHEADLESS=OFF -DUNITTEST=OFF -DUSE_SYSTEM_LIBPNG=OFF -DUSE_CCACHE=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON \
-  -DCMAKE_EXE_LINKER_FLAGS="-L$HANDHELD_SYSROOT/usr/lib/aarch64-linux-gnu -Wl,--as-needed -Wl,--unresolved-symbols=ignore-in-shared-libs" && make -C build-rocknix/emu -j$(nproc) PPSSPPSDL
+  -DCMAKE_EXE_LINKER_FLAGS="--ld-path=$HANDHELD_LLVM/bin/ld.lld -L$HANDHELD_SYSROOT/usr/lib/aarch64-linux-gnu -Wl,--as-needed -Wl,--unresolved-symbols=ignore-in-shared-libs" && make -C build-rocknix/emu -j$(nproc) PPSSPPSDL
 ```
 
 ## 4. The port folder

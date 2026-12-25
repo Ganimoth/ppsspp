@@ -36,6 +36,21 @@ Both have the same PPSSPP source, compiler and CPU flags (`-mcpu=cortex-a35`), s
 
 ROCKNIX's own PPSSPP is another version (v1.20.2 in December 2026) with other compiler flags, so it isn't a like-for-like comparison.
 
+## Speed changes
+
+By [lcdyk0517](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
+
+- **GE thread.** Display lists run on their own thread. Only with Vulkan. If a game glitches or hangs, set `GeThread = False` under `[Graphics]` in `ppsspp.ini` and try again.
+- **Sound mixing on its own thread**, on by default.
+- **1x resolution** by default instead of Auto.
+- **30 FPS limit** in some heavy games, and other settings per game, in `assets/compat.ini`.
+- Faster JIT code, vertex and sound code, fewer Vulkan state changes, and FFmpeg's NEON code for video and sound.
+- Built with Clang 21 using a profile recorded in games.
+
+**An existing `ppsspp.ini` keeps the old values** of the resolution and the sound thread. Set Rendering Resolution to 1x and `SASMixingThread = True` under `[Sound]`, or rename `conf/ppsspp/PSP/SYSTEM/ppsspp.ini` to start with the new defaults.
+
+Left out: that patch's display, rotation and mouse cursor code (this build has its own), its controller database, and a video change marked by its author as able to corrupt video.
+
 ## Contents
 
 `ppsspp-rocknix` is the emulator, `libs/` has SDL 3.4.10 and SDL3_ttf 3.2.2, and the rest comes from the system: Wayland, GLES, the Vulkan loader, PulseAudio or PipeWire, and fontconfig. The binaries need glibc 2.35 or newer.

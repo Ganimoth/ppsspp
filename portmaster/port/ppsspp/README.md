@@ -1,6 +1,6 @@
 # PPSSPP 2.0.2 for PortMaster (test build)
 
-[PPSSPP](https://github.com/hrydgard/ppsspp) v2.0.2 for aarch64 Linux handhelds (RK3326, RK3566, H700 and similar), packaged as a PortMaster port. It uses the firmware's Vulkan driver if it works, otherwise the bundled malisx2 driver, otherwise GLES. This is the setup of the DavPSP port, with an unmodified emulator core.
+[PPSSPP](https://github.com/hrydgard/ppsspp) v2.0.2 for aarch64 Linux handhelds (RK3326, RK3566, H700 and similar), packaged as a PortMaster port. It uses the firmware's Vulkan driver if it works, otherwise the bundled malisx2 driver, otherwise GLES. This is the setup of the DavPSP port, with lcdyk0517's speed changes.
 
 ## Install
 
@@ -52,7 +52,22 @@ They are in `patches/`:
 - **Shoulder buttons.** L and R are part of the default gamepad mapping.
 - **SDL3 shim: crashes on exit.** The GL context was deleted twice, and SDL2 was unloaded while its PulseAudio thread still ran. `sdl3-shim-exit.patch`, on top of the fs2open port's shim.
 
-DavPSP's performance changes and its defaults (GPU thread, Force 30 FPS, auto frame skip and others) are not included.
+DavPSP's own changes and defaults are not included.
+
+## Speed changes
+
+By [lcdyk0517](https://github.com/lcdyk0517/3326_cores_builds), made for the RK3326 and version 2.0.2:
+
+- **GE thread.** Display lists run on their own thread. Only with Vulkan. If a game glitches or hangs, set `GeThread = False` under `[Graphics]` in `ppsspp.ini` and try again.
+- **Sound mixing on its own thread**, on by default.
+- **1x resolution** by default instead of Auto.
+- **30 FPS limit** in some heavy games, and other settings per game, in `assets/compat.ini`.
+- Faster JIT code, vertex and sound code, fewer Vulkan state changes, and FFmpeg's NEON code for video and sound.
+- Built with Clang 21 using a profile recorded in games.
+
+**An existing `ppsspp.ini` keeps the old values** of the resolution and the sound thread. Set Rendering Resolution to 1x and `SASMixingThread = True` under `[Sound]`, or rename `conf/ppsspp/PSP/SYSTEM/ppsspp.ini` to start with the new defaults.
+
+Left out: that patch's display, rotation and mouse cursor code (this port has its own), its controller database, and a video change marked by its author as able to corrupt video.
 
 ## Folder
 
